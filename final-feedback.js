@@ -56,8 +56,32 @@ export function saveFinalFeedback(db,u,t,p,origin){
   const to=[...new Set([person.email,...(p.decision==='restart'?hr:[])].filter(Boolean))].join(', ');
   (db.lifecycleNotifications??=[]).push({id:id(),key:'final-decision:'+record.id,kind:p.decision==='restart'?'training-restart':'training-handover',traineeId:t.id,to,cc:'',title:(p.decision==='restart'?'Restart training required — ':'Final onboarding responsibility — ')+t.name,body:`Trainee: ${t.name}\nDesignation: ${t.designation}\nAssigned trainer: ${person.name}\nPhase: ${next}\n\nFeedback: ${record.comments}\nTraining gaps: ${record.improve}\n\nOpen the assigned training:\n${traineeWorkUrl(origin,t,h)}`,portalUrl:traineeWorkUrl(origin,t,h),status:'Pending',at:now(),readBy:[]});
  }
+ if(p.decision==='save')notifyHrOfFeedback(db,u,t,record,origin);
  t.version++;
  (db.audit??=[]).push({id:id(),at:now(),actor:u.email,traineeId:t.id,action:p.decision==='restart'?'Training restarted':'Final feedback saved',detail:record.completion+' · '+record.decision+' · '+(record.nextPhase||record.phase)});
  return {ok:true,stage:t.stage,decision:p.decision};
 }
 
+
+const addresses=value=>[...new Set(String(value||'').split(/[,;\n]/).map(x=>x.trim().toLowerCase()).filter(Boolean))];
+const feedbackText=(t,r)=>`Trainee: ${t.name}\nDesignation: ${t.designation}\nClinic / department: ${t.branch||'—'} / ${t.department||'—'}\n\nOverall rating: ${r.rating}\nTraining completion: ${r.completion}\nRecommendation: ${r.recommendation}\n\nStrengths: ${r.strengths}\nTraining gaps / support needed: ${r.improve}\n\nFeedback: ${r.comments}\n\nReviewed by: ${r.by} · ${r.at.slice(0,10)}`;
+// Step 1 of the chain: HR hears about saved feedback. The configured HR Head, otherwise every HR admin.
+function notifyHrOfFeedback(db,u,t,record,origin){
+ const head=addresses(db.lifecycleSettings?.hrHeadEmail),hr=(head.length?head:(db.users||[]).filter(x=>x.active&&x.role==='admin').map(x=>x.email)).filter(email=>email!==u.email);
+ if(!hr.length)return; // HR saved it themselves
+ (db.lifecycleNotifications??=[]).push({id:id(),key:'final-feedback-hr:'+record.id,kind:'final-feedback-hr',traineeId:t.id,to:hr.join(', '),cc:'',title:'Final feedback saved — '+t.name,body:feedbackText(t,record)+'\n\nThe trainee has been emailed this feedback for acknowledgement.\nNext step for HR: open the trainee and choose “Send feedback to management”.\n\n'+traineeWorkUrl(origin,t),portalUrl:traineeWorkUrl(origin,t),status:'Pending',at:now(),readBy:[]});
+}
+// Step 2 of the chain: HR forwards the saved feedback to management.
+export function sendFeedbackToManagement(db,u,t){
+ if(u.role!=='admin')fail('Only HR can send feedback to management.',403);
+ const record=t.finalFeedback;if(!record)fail('Save the final feedback first.',409);
+ const to=addresses(db.lifecycleSettings?.managementEmails);
+ if(!to.length)fail('Add the management email addresses first, under “Email & HR settings”.',409);
+ db.lifecycleNotifications??=[];
+ const earlier=db.lifecycleNotifications.filter(n=>n.traineeId===t.id&&n.kind==='final-feedback-management'&&n.feedbackId===record.id);
+ if(earlier.some(n=>['Pending','Queued','Sending'].includes(n.status)&&!n.error))fail('This feedback is already being sent to management.',409);
+ db.lifecycleNotifications.push({id:id(),key:'final-feedback-management:'+record.id+':'+(earlier.length+1),kind:'final-feedback-management',feedbackId:record.id,traineeId:t.id,to:to.join(', '),cc:to.includes(u.email)?'':u.email,title:'Final training feedback — '+t.name,body:'Dear Management,\n\nPlease find the final training feedback for '+t.name+'.\n\n'+feedbackText(t,record)+'\n\nShared by: '+u.name+' (HR)',status:'Pending',at:now(),sentBy:u.email,readBy:[]});
+ t.version++;
+ (db.audit??=[]).push({id:id(),at:now(),actor:u.email,traineeId:t.id,action:'Final feedback sent to management',detail:to.join(', ')});
+ return {ok:true};
+}

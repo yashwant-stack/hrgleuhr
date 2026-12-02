@@ -1868,3 +1868,4 @@ async function refreshEmailDelivery(){
 }
 setInterval(refreshEmailDelivery,5000);
 setInterval(refreshConnectStatus,10000);
+setInterval(refreshFinalFeedbackStatus,10000);

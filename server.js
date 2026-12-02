@@ -13,7 +13,7 @@ import {managementCc} from './management-mail.js';
 import {handoverSummary} from './handover-summary.js';
 import {lifecycleAction,lifecycleSettings,lifecycleView,acknowledgementAction,issueAcknowledgement,requestCompletionFeedback,phaseMissing,finalMissing,phasePlan} from './lifecycle.js';
 import {completeLearningDelivery} from './learning-delivery.js';
-import {saveFinalFeedback} from './final-feedback.js';
+import {saveFinalFeedback,sendFeedbackToManagement} from './final-feedback.js';
 import {mailJobActive,recoverMailJobs} from './mail-queue.js';
 import {deliverLifecycleMail} from './lifecycle-mail.js';
 import {ticketAction} from './tickets.js';
@@ -300,6 +300,7 @@ export function createApp({
 
     const origin=hosted?appUrl():'http://localhost:'+(process.env.PORT||3000);
     if(name==='completionFeedback'){const t=trainee(u,p);if(typeof p.enabled!=='boolean')fail('Choose a feedback preference');return store.transaction(db=>{t.completionFeedbackEnabled=p.enabled;t.version++;audit(db,u,'Completion feedback preference changed',t.id,String(p.enabled));return {ok:true};});}
+    if(name==='sendFeedbackToManagement'){const t=trainee(u,p);return store.transaction(db=>sendFeedbackToManagement(db,u,t));}
     if(name==='finalFeedback'){const t=trainee(u,p);return store.transaction(db=>saveFinalFeedback(db,u,t,p,origin));}
     if(name==='emailTransitionAssessment'){const t=trainee(u,p);return store.transaction(db=>emailAssessment(db,u,t,p,origin));}
     if(name==='completeAssetAllotment'){const t=trainee(u,p);return store.transaction(db=>completeAssetAllotment(db,u,t,p));}
@@ -1171,7 +1172,7 @@ export function createApp({
         if (url.pathname === "/api/action"){
           const result=await action(u,p.action,p.payload||{});
           if(p.action==='lifecycleSettings'){for(const t of store.data.trainees.filter(t=>t.lifecycle?.plan&&t.status!=='Completed').slice(0,5))await deliverLifecycleMail({store,mailer,traineeId:t.id});}
-          if(p.payload?.traineeId&&['saveTransitionAssessment','emailTransitionAssessment','completeAssetAllotment','sendCompletionCertificate','resendAssetReceipt','finalFeedback','module','certificate','sendLearningEmail','flowChecklist','flowEvaluation','flowComplete','flowResendAcknowledgement','mentorTask','completeMaterial','activateHandover','lifecyclePlan','lifecycleEvaluation','lifecycleResult','lifecycleRequestAck','lifecycleEscalate','lifecycleApproveChange','lifecycleRequestChange','lifecycleFinalMentor','lifecycleAssets','lifecycleSignoff','lifecycleFeedback','materialShareStatus','requestUnlock'].includes(p.action))await deliverLifecycleMail({store,mailer,traineeId:p.payload.traineeId});
+          if(p.payload?.traineeId&&['saveTransitionAssessment','emailTransitionAssessment','completeAssetAllotment','sendCompletionCertificate','resendAssetReceipt','sendFeedbackToManagement','finalFeedback','module','certificate','sendLearningEmail','flowChecklist','flowEvaluation','flowComplete','flowResendAcknowledgement','mentorTask','completeMaterial','activateHandover','lifecyclePlan','lifecycleEvaluation','lifecycleResult','lifecycleRequestAck','lifecycleEscalate','lifecycleApproveChange','lifecycleRequestChange','lifecycleFinalMentor','lifecycleAssets','lifecycleSignoff','lifecycleFeedback','materialShareStatus','requestUnlock'].includes(p.action))await deliverLifecycleMail({store,mailer,traineeId:p.payload.traineeId});
           return send(200,p.includeState?{...result,state:snapshot(u)}:result);
         }
         fail("Route not found", 404);

@@ -3,6 +3,7 @@ function finalFeedbackPanel(t){
  const f=t.finalFeedback||t.summary?.feedback||{};
  return `<section class="card final-feedback-card"><div class="flow-heading"><div><small>TRAINING REVIEW</small><h2>Final Feedback & Confirmation</h2><p>Review the learning journey, record feedback and choose who takes the next step.</p></div><span class="badge">${esc(t.name)}</span></div>
  <details class="notice"><summary>View training results and history</summary><pre class="prewrap">${esc(t.handoverSummary||'No training records yet.')}</pre></details>
+ <div id="finalFeedbackStatus">${finalFeedbackStatus(t)}</div>
  <form id="finalFeedbackForm"><div class="final-feedback-grid"><div>${field('rating','Overall rating',f.rating||'','select',Object.keys(S.ratings),true)}</div><div>${field('completion','Training completion',f.completion||'','select',['Complete','Incomplete'],true)}</div><div>${field('strengths','Strengths',f.strengths||'','textarea',[],true)}</div><div>${field('improve','Training gaps / support needed',f.improve||'','textarea',[],true)}</div></div>
  ${field('comments','Final feedback',f.comments||'','textarea',[],true)}
  <div class="final-feedback-next"><h3>What happens next?</h3>${field('decision','Next action','save','select',[['save','Save feedback & email trainee'],['continue','Confirm & continue to final onboarding email'],['restart','Restart incomplete training']],true)}
@@ -10,6 +11,20 @@ function finalFeedbackPanel(t){
  <div id="feedbackRestart" hidden>${field('restartPhase','Department to restart','','select',['Induction','CRM & Tech Training','Sales Training','Operations Training','Assessment'])}<p class="notice">Assigned trainer and HR receive the restart notification. Previous attempts stay in training history.</p></div></div>
  <p id="finalFeedbackError" class="error" role="alert"></p><button class="primary" type="submit" id="saveFinalFeedback">Save feedback</button><p class="muted">Use “None” where no additional support is needed.</p></form></section>
  ${(t.feedbackRows||[]).some(r=>r.at)?`<details class="card"><summary>Previous feedback (${t.feedbackRows.filter(r=>r.at).length})</summary>${t.feedbackRows.filter(r=>r.at).slice().reverse().map(r=>`<article class="item"><div><h3>${esc(r.completion||r.recommendation)}</h3><small>${esc(r.by)} · ${dt(r.at)}</small><p class="prewrap">${esc(r.comments)}</p></div></article>`).join('')}</details>`:''}`;
+}
+// After "Save feedback & email trainee": trainee is emailed, HR is notified, then HR sends it to management.
+function finalFeedbackStatus(t){
+ const r=t.finalFeedback;if(!r?.id||r.decision!=='save')return '';
+ const all=t.lifecycle?.notifications||[],line=(n,none)=>!n?none:n.status==='Sent'?'✓ Emailed to '+esc(n.to)+' · '+dt(n.sentAt):['Pending','Queued','Sending'].includes(n.status)&&!n.error?'Email to '+esc(n.to)+' is being sent…':'Not delivered'+(n.error?': '+esc(n.error):'')+'. Check Email delivery.';
+ const read=(t.lifecycle?.acknowledgements||[]).find(a=>a.kind==='final-feedback'&&a.ref===r.id);
+ const trainee=all.filter(n=>n.key?.startsWith('ack:')&&n.title==='Final feedback & confirmation — '+t.name&&n.at>=r.at).at(-1),hr=all.filter(n=>n.key==='final-feedback-hr:'+r.id).at(-1),mgmt=all.filter(n=>n.kind==='final-feedback-management'&&n.feedbackId===r.id).at(-1);
+ const busy=mgmt&&['Pending','Queued','Sending'].includes(mgmt.status)&&!mgmt.error,recipients=S.lifecycleSettings?.managementEmails;
+ const send=!isAdmin()?'':!recipients?'<p class="muted">Management email addresses are not set.</p>'+button('Email & HR settings','lifeSettings'):button(mgmt?.status==='Sent'?'Send to management again':'Send feedback to management','sendFeedbackToManagement',busy?'disabled':'',mgmt?.status==='Sent'?'':'primary');
+ return `<article class="item"><div><h3>✓ Feedback saved · ${esc(r.by)} · ${dt(r.at)}</h3>
+ <p><strong>1. Trainee</strong> — ${line(trainee,'Email queued.')}${read?' · ✓ Acknowledged '+dt(read.at):''}</p>
+ <p><strong>2. HR</strong> — ${hr?line(hr):'Saved by HR; no separate notification needed.'}</p>
+ <p><strong>3. Management</strong> — ${mgmt?line(mgmt):isAdmin()?'Not sent yet.'+(recipients?' Will go to '+esc(recipients)+'.':''):'HR sends this to management after review.'}</p>
+ <div class="actions">${send}</div></div></article>`;
 }
 function bindFinalFeedback(){
  const form=$('finalFeedbackForm');if(!form)return;
@@ -19,7 +34,7 @@ function bindFinalFeedback(){
   e.preventDefault();if(!form.reportValidity())return;
   const p=Object.fromEntries(new FormData(form)),t=current(),button=$('saveFinalFeedback');
   button.disabled=true;button.textContent='Saving…';$('finalFeedbackError').textContent='';
-  try{await mutate('finalFeedback',{...p,traineeId:t.id,version:t.version});selectedFlowStep=null;section='Training stages';render();toast(p.decision==='restart'?'Training restarted. Assigned trainer and HR have been notified in the portal; email delivery is being processed.':p.decision==='continue'?'Feedback confirmed. Review and send the final onboarding email.':'Feedback saved. Trainee acknowledgement email queued.');}
+  try{await mutate('finalFeedback',{...p,traineeId:t.id,version:t.version});selectedFlowStep=null;section='Training stages';render();toast(p.decision==='restart'?'Training restarted. Assigned trainer and HR have been notified in the portal; email delivery is being processed.':p.decision==='continue'?'Feedback confirmed. Review and send the final onboarding email.':'Feedback saved and emailed to the trainee. Status for HR and management is shown above the form.');}
   catch(error){if($('finalFeedbackError'))$('finalFeedbackError').textContent=error.message;}
   finally{if(button.isConnected){button.disabled=false;update();}}
  };
@@ -51,6 +66,7 @@ async function handleTransition(action,b){
  if(action==='viewTraineeFeedback'){await showTraineeFeedback(b.dataset.trainee||current().id);return true;}
  if(action==='completionFeedback'){await mutateLatest('completionFeedback',payload({enabled:b.checked}));return true;}
  if(action==='completeAssetAllotment'){await mutateLatest(action,payload({}));toast('Asset allotment complete. Onboarding finished. Completion certificate email queued.');return true;}
+ if(action==='sendFeedbackToManagement'){await mutateLatest(action,payload({}));toast('Feedback is being sent to management. Check Email delivery.');return true;}
  if(action==='resendAssetReceipt'){await mutateLatest(action,payload({assetId:b.dataset.id}));toast('Receipt email sent again. The earlier link no longer works.');return true;}
  if(action==='sendCompletionCertificate'){await mutateLatest(action,payload({}));toast('Completion certificate email queued. Check Email delivery.');return true;}
  if(action==='downloadCompletionCertificate'){downloadData(await api('completionCertificate',{traineeId:current().id}));return true;}
@@ -106,4 +122,12 @@ async function refreshConnectStatus(){
  if(!n||n.error||!['Pending','Queued','Sending'].includes(n.status))return;
  connectRefreshing=true;const snapshot=S,watched=x=>JSON.stringify([(x?.transitionAssessments||[]).length,(x?.lifecycle?.notifications||[]).map(n=>[n.id,n.status]),(x?.lifecycle?.acknowledgements||[]).length]);
  try{const next=await api('state');if(S===snapshot&&!$('modal')?.open&&['hrconnect','mgmtconnect'].includes(view)){const changed=watched(next.trainees.find(x=>x.id===t.id))!==watched(t);S=next;if(changed)render();}}catch{}finally{connectRefreshing=false;}
+}
+let feedbackStatusRefreshing=false;
+async function refreshFinalFeedbackStatus(){
+ const box=$('finalFeedbackStatus'),t=current();
+ if(!box||!t?.finalFeedback||document.hidden||feedbackStatusRefreshing||$('modal')?.open)return;
+ if(!(t.lifecycle?.notifications||[]).some(n=>['Pending','Queued','Sending'].includes(n.status)&&!n.error))return;
+ feedbackStatusRefreshing=true;const snapshot=S;
+ try{const next=await api('state');if(S===snapshot&&$('finalFeedbackStatus')===box&&next.trainees.some(x=>x.id===t.id)){S=next;box.innerHTML=finalFeedbackStatus(current());}}catch{}finally{feedbackStatusRefreshing=false;}
 }

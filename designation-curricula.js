@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import {canonicalPhase} from './training-phases.js';
+import {trainingPurpose} from './training-purpose.js';
 
 export const curricula=JSON.parse(fs.readFileSync(new URL('./seed/designation-curricula.json',import.meta.url)));
 const defaults=JSON.parse(fs.readFileSync(new URL('./seed/training.json',import.meta.url)));
@@ -9,6 +10,17 @@ const commonFoundations=new Set(['Company introduction & history','Vision, missi
 const isCommonFoundation=row=>!row.custom&&!row.curriculumId&&(row.Module||row.module)==='Induction'&&commonFoundations.has(row.Topic||row.topic);
 const commonFoundationQuestions=new Set(['In your own words, explain the vision, mission and core values of Gleuhr and give one example of how you will apply them in your role.','Describe Gleuhr: its clinics network and its skincare product line.']);
 const isFoundationQuestion=row=>!row.custom&&!row.curriculumId&&commonFoundationQuestions.has(row.Question||row.question);
+// Company and brand introduction is HR induction content. Staff being reskilled are existing
+// employees who have already had it, so it is left out of their department training.
+const brandInduction=new Set([...commonFoundations,"Introduction to Gleuhr, Geographical distribution, USP's of the brand",'Can articulate the GLEUHR difference — inside-out approach vs laser-only clinics',"Gleuhr's Holistic approach"]);
+const isBrandInduction=row=>!row.custom&&brandInduction.has(row.Topic||row.topic);
+const skipsBrandInduction=t=>trainingPurpose(t)==='Reskilling';
+// Removes rows generated before this rule existed. Anything with saved work is kept.
+export function dropBrandInduction(t){
+ if(!skipsBrandInduction(t))return;
+ if(t.checklist?.some(isBrandInduction))t.checklist=t.checklist.filter(r=>!isBrandInduction(r)||r.covered||r.removed||r.remarks);
+ if(t.assessments?.some(isFoundationQuestion))t.assessments=t.assessments.filter(r=>!isFoundationQuestion(r)||r.rating||r.answer||r.score!=null);
+}
 // Workbook day numbers belong to the designation course, not the HR induction.
 for(const role of curricula.roles){
  for(const row of role.days)if(row.phase==='Induction')row.phase=foundationPhase(role);
@@ -73,6 +85,10 @@ export function relocateCurriculumFoundations(t,db){
  }
 }
 export function curriculumTemplates(t,db,base){
+ const result=designationTemplates(t,db,base);
+ return skipsBrandInduction(t)?{...result,Checklist_Template:result.Checklist_Template.filter(r=>!isBrandInduction(r)),Question_Bank:result.Question_Bank.filter(r=>!isFoundationQuestion(r))}:result;
+}
+function designationTemplates(t,db,base){
  const role=curriculumFor(t.designation,db);
  // The generic brand overview also belongs outside HR onboarding for every role.
  const destination=foundationPhase(role),department=destination==='Sales Training'?'Sales':'Operations';

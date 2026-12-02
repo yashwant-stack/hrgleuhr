@@ -1,6 +1,6 @@
 import {canonicalPhase,orderedPhases} from './training-phases.js';
 import fs from "node:fs";
-import {initializeCurriculum,curriculumTemplates,relocateCurriculumFoundations} from './designation-curricula.js';
+import {initializeCurriculum,curriculumTemplates,relocateCurriculumFoundations,dropBrandInduction} from './designation-curricula.js';
 import { id, now } from "./store.js";
 export const original = JSON.parse(
   fs.readFileSync(new URL("./seed/workflow.json", import.meta.url)),
@@ -93,6 +93,7 @@ export function syncTrainee(t, db) {
   t.stage=canonicalPhase(t.stage);if(t.stageOrder)t.stageOrder=orderedPhases(t.stageOrder);
   initializeCurriculum(t,db);
   relocateCurriculumFoundations(t,db);
+  dropBrandInduction(t);
   const tpl = curriculumTemplates(t,db,model(db)),
     phases = phasesFor(t);
   t.phases = [...phases];

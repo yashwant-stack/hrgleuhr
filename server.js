@@ -1,7 +1,7 @@
 import {appUrl} from './app-url.js';
 import {isSystemAdmin,canManageUsers} from './system-admin.js';
 import {SECTIONS,allowedSections,canAccess,normalizeAccess,roleSections,ACTION_SECTIONS} from './access.js';
-import {completeAssetAllotment,finalEmailDelivered,completeOnboardingWhenReady,queueCompletionCertificate,completionCertificate} from './onboarding-completion.js';
+import {completeAssetAllotment,finalEmailDelivered,completeOnboardingWhenReady,queueCompletionCertificate,completionCertificate,onboardingReady} from './onboarding-completion.js';
 import {issuedCertificates,issuedCertificate} from './certificate-records.js';
 import {materialSharing} from './material-sharing.js';
 import {addDesignation, designationOptions} from './designations.js';
@@ -118,6 +118,7 @@ function applicable(list, desig, custom) {
     .map((s) => s.trim().toLowerCase())
     .includes(d.toLowerCase());
 }
+const BUILD=process.env.VERCEL_GIT_COMMIT_SHA||process.env.VERCEL_DEPLOYMENT_ID||process.env.PORTAL_BUILD||'';
 export function createApp({
   dataDir = process.env.DATA_DIR || path.join(root, "data"),
   mailer = createMailer(),
@@ -266,7 +267,12 @@ export function createApp({
     };
   }
   async function action(u, name, p) {
-    if (name === "state") return snapshot(u);
+    if (name === "state") {
+      // Records that met every requirement earlier (e.g. before automatic completion existed) finish here.
+      const ready=store.data.trainees.filter(t=>onboardingReady(t)&&access(u,t));
+      if(ready.length){store.transaction(db=>{for(const t of ready)completeOnboardingWhenReady(db,t);});for(const t of ready)await deliverLifecycleMail({store,mailer,traineeId:t.id});}
+      return snapshot(u);
+    }
     if (ACTION_SECTIONS[name] && !canAccess(u, ACTION_SECTIONS[name]))
       fail("You do not have access to this section", 403);
     if(name==='curriculumDownload'){
@@ -297,6 +303,18 @@ export function createApp({
     if(name==='finalFeedback'){const t=trainee(u,p);return store.transaction(db=>saveFinalFeedback(db,u,t,p,origin));}
     if(name==='emailTransitionAssessment'){const t=trainee(u,p);return store.transaction(db=>emailAssessment(db,u,t,p,origin));}
     if(name==='completeAssetAllotment'){const t=trainee(u,p);return store.transaction(db=>completeAssetAllotment(db,u,t,p));}
+    if(name==='resendAssetReceipt'){
+      const t=trainee(u,p);if(u.role!=='admin'&&u.id!==t.ownerId)fail('Only HR or the assigned owner can resend the receipt email',403);
+      const a=t.lifecycle?.assets?.find(a=>a.id===p.assetId);if(!a)fail('Asset not found',404);
+      if(t.lifecycle.acknowledgements?.some(r=>r.kind==='asset'&&r.ref===a.id))fail('The trainee has already acknowledged this asset',409);
+      if(!t.email)fail('Add the trainee email before sending the receipt email');
+      return store.transaction(db=>{
+        // The earlier link stops working so only the newest email can be used.
+        for(const token of db.ackTokens||[])if(token.traineeId===t.id&&token.kind==='asset'&&token.ref===a.id&&!token.usedAt)token.expiresAt=0;
+        issueAcknowledgement(db,t,'asset',a.id,'Asset receipt: '+a.type,`${a.details}\nHandover date: ${a.date}`,origin);
+        t.version++;audit(db,u,'Asset receipt email resent',t.id,a.type);return {ok:true};
+      });
+    }
     if(name==='sendCompletionCertificate'){const t=trainee(u,p);if(u.role!=='admin'&&u.id!==t.ownerId)fail('Only HR or the assigned owner can send the completion certificate',403);if(!t.email)fail('Add the trainee email before sending the certificate');return store.transaction(db=>{const n=queueCompletionCertificate(db,t,u,{resend:true});t.version++;return {ok:true,status:n.status};});}
     if(name==='completionCertificate'){const t=trainee(u,p),c=completionCertificate(t);if(!c)fail('The completion certificate is issued when onboarding is completed',404);return {filename:'Training-completion-certificate.pdf',contentType:'application/pdf',base64:(await certificatePdf({subject:'Training completion certificate — '+t.name,name:t.name,designation:t.designation,clinic:t.branch,department:t.department,certificate:c})).toString('base64')};}
     if(name==='saveTransitionAssessment'){const t=trainee(u,p);return store.transaction(db=>saveAssessment(db,u,t,p,origin));}
@@ -1053,6 +1071,8 @@ export function createApp({
       res.end(JSON.stringify(data));
     };
     res.setHeader("Cache-Control", "no-store");
+    // Lets an open browser tab notice that a newer version has been deployed.
+    if(BUILD)res.setHeader("X-Portal-Build", BUILD);
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");
     res.setHeader("Referrer-Policy", "no-referrer");
@@ -1151,7 +1171,7 @@ export function createApp({
         if (url.pathname === "/api/action"){
           const result=await action(u,p.action,p.payload||{});
           if(p.action==='lifecycleSettings'){for(const t of store.data.trainees.filter(t=>t.lifecycle?.plan&&t.status!=='Completed').slice(0,5))await deliverLifecycleMail({store,mailer,traineeId:t.id});}
-          if(p.payload?.traineeId&&['saveTransitionAssessment','emailTransitionAssessment','completeAssetAllotment','sendCompletionCertificate','finalFeedback','module','certificate','sendLearningEmail','flowChecklist','flowEvaluation','flowComplete','flowResendAcknowledgement','mentorTask','completeMaterial','activateHandover','lifecyclePlan','lifecycleEvaluation','lifecycleResult','lifecycleRequestAck','lifecycleEscalate','lifecycleApproveChange','lifecycleRequestChange','lifecycleFinalMentor','lifecycleAssets','lifecycleSignoff','lifecycleFeedback','materialShareStatus','requestUnlock'].includes(p.action))await deliverLifecycleMail({store,mailer,traineeId:p.payload.traineeId});
+          if(p.payload?.traineeId&&['saveTransitionAssessment','emailTransitionAssessment','completeAssetAllotment','sendCompletionCertificate','resendAssetReceipt','finalFeedback','module','certificate','sendLearningEmail','flowChecklist','flowEvaluation','flowComplete','flowResendAcknowledgement','mentorTask','completeMaterial','activateHandover','lifecyclePlan','lifecycleEvaluation','lifecycleResult','lifecycleRequestAck','lifecycleEscalate','lifecycleApproveChange','lifecycleRequestChange','lifecycleFinalMentor','lifecycleAssets','lifecycleSignoff','lifecycleFeedback','materialShareStatus','requestUnlock'].includes(p.action))await deliverLifecycleMail({store,mailer,traineeId:p.payload.traineeId});
           return send(200,p.includeState?{...result,state:snapshot(u)}:result);
         }
         fail("Route not found", 404);

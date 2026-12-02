@@ -684,3 +684,6 @@ dialog { box-sizing:border-box; max-height:90vh; max-height:90dvh; overflow:hidd
 #modalFields .material-preview { max-height:none; overflow:visible; }
 #modalSubmit { position:relative; background:var(--green); }
 #modalError:empty { margin:0; }
+
+#updateBar{position:fixed;top:0;left:0;right:0;z-index:1000;display:flex;gap:16px;align-items:center;justify-content:center;padding:10px 16px;background:#342329;color:#fff;font-size:14px;box-shadow:0 2px 12px #0004}#updateBar button{margin:0;padding:6px 14px}
+@media print{#updateBar{display:none}}

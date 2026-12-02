@@ -20,7 +20,7 @@ export function completeAssetAllotment(db,u,t,p){
  return {ok:true};
 }
 export const COMPLETION_CERTIFICATE='certificate:completion';
-const onboardingReady=t=>t.stage==='Asset Allotment'&&finalEmailSent(t)&&assetsReady(t);
+export const onboardingReady=t=>t.stage==='Asset Allotment'&&!t.assetAllotmentCompletedAt&&finalEmailSent(t)&&assetsReady(t);
 // Closes training, issues the completion certificate and queues its email. Safe to call twice.
 function finishOnboarding(db,t,u){
  if(t.assetAllotmentCompletedAt)return false;

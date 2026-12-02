@@ -108,6 +108,18 @@ function toast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => ($("toast").style.display = "none"), 5000);
 }
+// A tab left open keeps running the version it loaded. When the server reports a newer one,
+// ask for a reload instead of silently showing outdated screens.
+let loadedBuild=null;
+function noteBuild(build){
+  if(!build)return;
+  if(loadedBuild===null){loadedBuild=build;return;}
+  if(build===loadedBuild||document.getElementById('updateBar'))return;
+  const bar=document.createElement('div');bar.id='updateBar';bar.setAttribute('role','alert');
+  bar.innerHTML='<span>The portal has been updated. Reload to see the latest version.</span><button type="button" class="primary">Reload now</button>';
+  bar.querySelector('button').onclick=()=>location.reload();
+  document.body.append(bar);
+}
 async function request(url, data) {
   const r = await fetch(url, {
     method: data ? "POST" : "GET",
@@ -115,6 +127,7 @@ async function request(url, data) {
     body: data ? JSON.stringify(data) : undefined,
   });
   const json = await r.json();
+  noteBuild(r.headers.get("X-Portal-Build"));
   if (!r.ok) {
     if (r.status === 401 && S) {
       S = null;
@@ -554,9 +567,11 @@ function trainingPhaseProgress(t){
  return `<div class="phase-arrow" aria-label="Training phase progress">${phases.map((phase,i)=>{
   const active=canonicalPhase(phase)===canonicalPhase(t.stage);
   const done=active?!!t.journey?.Finish?.complete:!!(t.phaseHistory?.some(p=>canonicalPhase(p.phase)===phase)||t.handovers?.some(h=>canonicalPhase(h.stage)===phase&&h.status==='Completed'));
-  return `<span class="${active?'is-current ':''}${done?'done':''}" ${active?'aria-current="step"':''}><strong>${done?'✓ ':''}${esc(trainingPhaseLabel(phase,t))}</strong>${done?'<small>Completed</small>':active?'<small>Current phase</small>':''}</span>${i<phases.length-1?'<b aria-hidden="true">→</b>':''}`;
+  return `<span class="${active?'is-current ':''}${done?'done':''}" ${active?'aria-current="step"':''}><strong>${done?'✓ ':''}${esc(trainingPhaseLabel(phase,t))}</strong>${done?'<small>Completed</small>':active?'<small>'+(assetsWaiting(t)?'Waiting for trainee':'Current phase')+'</small>':''}</span>${i<phases.length-1?'<b aria-hidden="true">→</b>':''}`;
  }).join('')}</div>`;
 }
+// Number of recorded assets the trainee has not confirmed yet.
+function assetsWaiting(t){return t.stage==='Asset Allotment'&&!t.assetAllotmentCompletedAt?(t.lifecycle?.assets||[]).filter(a=>!(t.lifecycle.acknowledgements||[]).some(r=>r.kind==='asset'&&r.ref===a.id)).length:0;}
 
 function removeEntryButton(kind,id) { return button("Remove","archiveEntry",`data-kind="${kind}" data-id="${esc(id)}"`,"danger"); }
 function detail() {

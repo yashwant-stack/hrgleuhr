@@ -23,7 +23,7 @@ async function atAssetAllotment(ctx,{queued=false}={}){
  assert.equal(get().stage,'Asset Allotment');
  const acknowledge=async subject=>{const mail=sent.find(m=>m.subject===subject);assert.ok(mail,'missing email: '+subject);const r=await call('/api/ack',{token:mail.body.match(/#([a-f0-9]{64})/)[1],submit:true,confirm:true,name:'Demo Learner'});assert.equal(r.status,200,JSON.stringify(r.data));};
  const certificates=()=>sent.filter(m=>m.subject==='Training completion certificate — Demo Learner');
- return {store,sent,get,act,ok,acknowledge,certificates};
+ return {store,sent,get,act,ok,acknowledge,certificates,base};
 }
 
 test('onboarding completes by itself when the trainee acknowledges the last asset, and the certificate is emailed once',async ctx=>{
@@ -63,4 +63,27 @@ test('hosted email queue delivers the completion certificate with its PDF',async
  const [mail]=p.certificates();assert.ok(mail,'certificate email was not delivered by the queue');
  assert.equal(Buffer.from(mail.attachments[0].content).subarray(0,4).toString(),'%PDF');
  assert.equal(p.store.data.lifecycleNotifications.find(n=>n.kind==='certificate:completion').status,'Sent');
+});
+
+test('a record that was already fully acknowledged completes when the portal is next opened',async ctx=>{
+ const p=await atAssetAllotment(ctx);
+ // State left behind by the earlier version: every requirement met, but never completed.
+ p.store.transaction(()=>{const l=p.get().lifecycle;l.assets=[{id:'a1',type:'Official laptop',details:'DEMO-001',date:'2026-12-02'}];l.assetsReviewed={at:'2026-12-02T00:00:00Z',by:'hr@example.test',reason:''};l.acknowledgements.push({id:'k1',kind:'asset',ref:'a1',at:'2026-12-02T01:00:00Z',by:'learner@example.test'});});
+ assert.equal(p.get().status,'Active');
+ const r=await p.ok('state');
+ assert.equal(p.get().status,'Completed');assert.equal(r.data.trainees[0].journey.Finish.complete,true);assert.equal(p.certificates().length,1);
+ await p.ok('state');assert.equal(p.certificates().length,1);
+});
+
+test('resending an asset receipt email replaces the earlier link',async ctx=>{
+ const p=await atAssetAllotment(ctx);
+ await p.ok('lifecycleAssets',{assets:[{type:'Official laptop',details:'DEMO-001',date:'2026-12-02'}]});
+ const asset=p.get().lifecycle.assets[0],emails=()=>p.sent.filter(m=>m.subject==='Asset receipt: Official laptop'),token=m=>m.body.match(/#([a-f0-9]{64})/)[1];
+ assert.equal(emails().length,1);
+ await p.ok('resendAssetReceipt',{assetId:asset.id});
+ assert.equal(emails().length,2);assert.equal(emails()[1].to,'learner@example.test');assert.notEqual(token(emails()[0]),token(emails()[1]));
+ const ack=t=>fetch(p.base+'/api/ack',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t,submit:true,confirm:true,name:'Demo Learner'})});
+ assert.equal((await ack(token(emails()[0]))).status,410);assert.equal(p.get().status,'Active');
+ assert.equal((await ack(token(emails()[1]))).status,200);assert.equal(p.get().status,'Completed');assert.equal(p.certificates().length,1);
+ assert.equal((await p.act('resendAssetReceipt',{assetId:asset.id})).status,409);
 });

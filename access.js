@@ -5,7 +5,7 @@ export const SECTIONS=[
  ['dashboard','Dashboard'],['trainees','Trainees'],['materials','Modules & handbooks'],['academy','Sales Academy'],
  ['tests','Test centre'],['resources','Resources & SOPs'],['reports','Progress & insights'],['audit','Activity log'],
  ['outbox','Email delivery'],['mentoring','My mentor tasks'],
- ['users','Users & trainers',true],['hrconnect','HR head connect',true],['mgmtconnect','MGMT connect',true],
+ ['users','Users & trainers',true],['hrconnect','HR head connect',true],['mgmtconnect','Management connect',true],
  ['tickets','Tickets',true],['templates','Training templates',true],
 ].map(([key,label,adminOnly])=>({key,label,adminOnly:!!adminOnly}));
 const KEYS=new Set(SECTIONS.map(s=>s.key));

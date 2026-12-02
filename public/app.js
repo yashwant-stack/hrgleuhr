@@ -361,7 +361,7 @@ function shell(content) {
       ? [
           ["users", "Users & trainers"],
           ["hrconnect", "HR head connect"],
-          ["mgmtconnect", "MGMT connect"],
+          ["mgmtconnect", "Management connect"],
           ["tickets", "Tickets ("+(S.tickets||[]).filter(t=>t.status!=="Closed").length+")"],
 
           ["templates", "Training templates"],

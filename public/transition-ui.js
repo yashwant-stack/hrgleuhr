@@ -33,23 +33,35 @@ async function showTraineeFeedback(traineeId){
 }
 function transitionPanel(t){
  const rows=t.transitionAssessments||[],feedback=t.handoverFeedback||[];
- return `<details class="card transition-review" ${document.querySelector('.transition-review')?.open||['hrconnect','mgmtconnect'].includes(view)?'open':''}><summary><strong>Feedback & connect history</strong><span class="muted"> · ${rows.length} reviews · ${feedback.length} trainee responses</span></summary><p>Optional feedback, saved in this trainee’s profile. It does not block training.</p><label class="answer"><input type="checkbox" data-action="completionFeedback" ${t.completionFeedbackEnabled!==false?'checked':''}> Email trainee a feedback request after each completed module or department</label><div class="actions">${button('Trainer review','transitionReview','data-kind="trainer"')}</div>${[...rows].reverse().map(r=>`<article class="item"><div><span class="badge">${esc(r.kind==='trainer'?'Department trainer':r.kind==='hr'?'HR head connect':'MGMT connect')}</span><h3>${esc(trainingPhaseLabel(r.phase,t))}</h3><p>${esc(r.name||r.by)} · ${dt(r.at)}</p>${button('View answers','transitionView',`data-id="${r.id}"`)}${r.kind==='hr'&&isAdmin()?assessmentEmailButton(t,r):''}</div></article>`).join('')}${feedback.map(r=>`<article class="item"><div><h3>Trainee feedback · ${esc(r.moduleTitle||r.phase||'Department')}</h3><p>${esc(t.name)} · ${r.rating}/5 stars · ${dt(r.at)}</p>${r.answers?button('View trainee answers','transitionView',`data-id="${r.id}" data-kind="trainee"`):''}</div></article>`).join('')}</details>`;
+ return `<details class="card transition-review" ${document.querySelector('.transition-review')?.open||['hrconnect','mgmtconnect'].includes(view)?'open':''}><summary><strong>Feedback & connect history</strong><span class="muted"> · ${rows.length} reviews · ${feedback.length} trainee responses</span></summary><p>Optional feedback, saved in this trainee’s profile. It does not block training.</p><label class="answer"><input type="checkbox" data-action="completionFeedback" ${t.completionFeedbackEnabled!==false?'checked':''}> Email trainee a feedback request after each completed module or department</label><div class="actions">${button('Trainer review','transitionReview','data-kind="trainer"')}</div>${[...rows].reverse().map(r=>`<article class="item"><div><span class="badge">${esc(r.kind==='trainer'?'Department trainer':r.kind==='hr'?'HR head connect':'Management connect')}</span><h3>${esc(trainingPhaseLabel(r.phase,t))}</h3><p>${esc(r.name||r.by)} · ${dt(r.at)}</p>${button('View answers','transitionView',`data-id="${r.id}"`)}${r.kind==='hr'&&isAdmin()?assessmentEmailButton(t,r):''}</div></article>`).join('')}${feedback.map(r=>`<article class="item"><div><h3>Trainee feedback · ${esc(r.moduleTitle||r.phase||'Department')}</h3><p>${esc(t.name)} · ${r.rating}/5 stars · ${dt(r.at)}</p>${r.answers?button('View trainee answers','transitionView',`data-id="${r.id}" data-kind="trainee"`):''}</div></article>`).join('')}</details>`;
+}
+// A review only adds a new record. If the trainee acknowledged an email or an email was
+// delivered while this page was open, load the latest record and save once more.
+async function mutateLatest(action,p){
+ try{return await mutate(action,p);}
+ catch(error){
+  if(error.status!==409||!error.message.startsWith('Record changed'))throw error;
+  const next=await api('state'),latest=next.trainees.find(t=>t.id===p.traineeId);
+  if(!latest){await refresh(next);throw Error('This trainee is no longer available in your workspace.');}
+  S=next;
+  return mutate(action,{...p,version:latest.version});
+ }
 }
 async function handleTransition(action,b){
  if(action==='viewTraineeFeedback'){await showTraineeFeedback(b.dataset.trainee||current().id);return true;}
- if(action==='completionFeedback'){await mutate('completionFeedback',payload({enabled:b.checked}));return true;}
+ if(action==='completionFeedback'){await mutateLatest('completionFeedback',payload({enabled:b.checked}));return true;}
  if(action==='completeAssetAllotment'){await mutate(action,payload({}));toast('Asset allotment complete. Onboarding finished.');return true;}
- if(action==='emailTransitionAssessment'){await mutate(action,payload({assessmentId:b.dataset.id}));toast('HR assessment email queued. Check Email delivery.');return true;}
+ if(action==='emailTransitionAssessment'){await mutateLatest(action,payload({assessmentId:b.dataset.id}));toast('HR assessment email queued. Check Email delivery.');return true;}
  if(!['transitionReview','transitionView'].includes(action))return false;
  const t=current(),schema=await transitionSchema();
  if(action==='transitionView'){const r=(b.dataset.kind==='trainee'?t.handoverFeedback:t.transitionAssessments).find(r=>r.id===b.dataset.id),kind=b.dataset.kind==='trainee'?'trainee':r.kind;modal('Assessment record',`<p>${esc(t.name)} · ${esc(r.phase||'')} · ${dt(r.at)}</p>`+schema[kind].map(([key,label])=>`<h3>${esc(label)}</h3><p class="prewrap">${esc(r.answers[key])}</p>`).join(''),async()=>{},'Close');return true;}
  const kind=b.dataset.kind,prior=(t.transitionAssessments||[]).filter(r=>r.kind===kind&&r.phase===canonicalPhase(t.stage)).at(-1);
- modal(kind==='trainer'?'Department transition — trainer review':kind==='hr'?'HR head connect':'MGMT connect',`<p>${esc(t.name)} · ${esc(trainingPhaseLabel(t.stage,t))}</p><details class="notice"><summary>Review training history, scores & feedback</summary><pre class="prewrap" style="max-height:260px;overflow:auto">${esc(t.handoverSummary||'No records yet.')}</pre></details>`+schema[kind].map(([key,label,choices])=>field(key,label,prior?.answers[key]||'',choices?'select':'textarea',choices||[],true)).join('')+(kind==='hr'?'<p class="notice">This assessment will be emailed to '+esc(t.email||'the trainee')+' with a personal acknowledgement link.</p>':'')+'<p>All answers are required. Enter “None” if there are no gaps or additional support needs. Saving keeps the previous review in history.</p>',p=>mutate('saveTransitionAssessment',payload({kind,answers:p})),kind==='hr'?'Save assessment & email trainee':'Save assessment');return true;
+ modal(kind==='trainer'?'Department transition — trainer review':kind==='hr'?'HR head connect':'Management connect',`<p>${esc(t.name)} · ${esc(trainingPhaseLabel(t.stage,t))}</p><details class="notice"><summary>Review training history, scores & feedback</summary><pre class="prewrap" style="max-height:260px;overflow:auto">${esc(t.handoverSummary||'No records yet.')}</pre></details>`+schema[kind].map(([key,label,choices])=>field(key,label,prior?.answers[key]||'',choices?'select':'textarea',choices||[],true)).join('')+(kind==='hr'?'<p class="notice">This assessment will be emailed to '+esc(t.email||'the trainee')+' with a personal acknowledgement link.</p>':'')+'<p>All answers are required. Enter “None” if there are no gaps or additional support needs. Saving keeps the previous review in history.</p>',p=>mutateLatest('saveTransitionAssessment',payload({kind,answers:p})),kind==='hr'?'Save assessment & email trainee':'Save assessment');return true;
 }
 
 function connectWorkspace(kind){
  if(!isAdmin())return empty('Administrator access required.');
- const t=current(),label=kind==='hr'?'HR head connect':'MGMT connect';
+ const t=current(),label=kind==='hr'?'HR head connect':'Management connect';
  return heading(label,'Optional feedback for any trainee. Separate from the training workflow.')+selectTrainee()+(t?`<div class="card"><h2>${esc(t.name)}</h2><p>${esc(t.designation)} · ${esc(trainingPurpose(t))} · ${esc(trainingPhaseLabel(t.stage,t))}</p>${button('Give feedback','transitionReview',`data-kind="${kind}"`,'primary')}</div>`+transitionPanel(t):empty('Select a trainee to give feedback.'));
 }
 

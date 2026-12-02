@@ -58,13 +58,24 @@ async function handleTransition(action,b){
  const t=current(),schema=await transitionSchema();
  if(action==='transitionView'){const r=(b.dataset.kind==='trainee'?t.handoverFeedback:t.transitionAssessments).find(r=>r.id===b.dataset.id),kind=b.dataset.kind==='trainee'?'trainee':r.kind;modal('Assessment record',`<p>${esc(t.name)} · ${esc(r.phase||'')} · ${dt(r.at)}</p>`+schema[kind].map(([key,label])=>`<h3>${esc(label)}</h3><p class="prewrap">${esc(r.answers[key])}</p>`).join(''),async()=>{},'Close');return true;}
  const kind=b.dataset.kind,prior=(t.transitionAssessments||[]).filter(r=>r.kind===kind&&r.phase===canonicalPhase(t.stage)).at(-1);
- modal(kind==='trainer'?'Department transition — trainer review':kind==='hr'?'HR head connect':'Management connect',`<p>${esc(t.name)} · ${esc(trainingPhaseLabel(t.stage,t))}</p><details class="notice"><summary>Review training history, scores & feedback</summary><pre class="prewrap" style="max-height:260px;overflow:auto">${esc(t.handoverSummary||'No records yet.')}</pre></details>`+schema[kind].map(([key,label,choices])=>field(key,label,prior?.answers[key]||'',choices?'select':'textarea',choices||[],true)).join('')+(kind==='hr'?'<p class="notice">This assessment will be emailed to '+esc(t.email||'the trainee')+' with a personal acknowledgement link.</p>':'')+'<p>All answers are required. Enter “None” if there are no gaps or additional support needs. Saving keeps the previous review in history.</p>',p=>mutateLatest('saveTransitionAssessment',payload({kind,answers:p})),kind==='hr'?'Save assessment & email trainee':'Save assessment');return true;
+ modal(kind==='trainer'?'Department transition — trainer review':kind==='hr'?'HR head connect':'Management connect',`<p>${esc(t.name)} · ${esc(trainingPhaseLabel(t.stage,t))}</p><details class="notice"><summary>Review training history, scores & feedback</summary><pre class="prewrap" style="max-height:260px;overflow:auto">${esc(t.handoverSummary||'No records yet.')}</pre></details>`+schema[kind].map(([key,label,choices])=>field(key,label,prior?.answers[key]||'',choices?'select':'textarea',choices||[],true)).join('')+(kind==='hr'?'<p class="notice">This assessment will be emailed to '+esc(t.email||'the trainee')+' with a personal acknowledgement link.</p>':'')+'<p>All answers are required. Enter “None” if there are no gaps or additional support needs. Saving keeps the previous review in history.</p>',async p=>{await mutateLatest('saveTransitionAssessment',payload({kind,answers:p}));setTimeout(()=>toast(kind==='hr'?'Feedback sent. Email to trainee is on its way.':'Feedback saved.'),0);},kind==='hr'?'Save assessment & email trainee':'Save assessment');return true;
 }
 
+const connectLatest=(t,kind)=>(t.transitionAssessments||[]).filter(r=>r.kind===kind).at(-1);
+const connectEmail=(t,r)=>(t.lifecycle?.notifications||[]).filter(n=>n.assessmentId===r.id).at(-1);
+// Shows, on the connect page itself, that feedback was saved and whether the trainee's email went out.
+function connectStatus(t,kind){
+ const r=connectLatest(t,kind);if(!r)return '<p class="muted">No feedback given yet.</p>';
+ const saved=`<span class="badge">✓ Feedback ${kind==='hr'?'sent':'saved'}</span> ${esc(r.name||r.by)} · ${dt(r.at)}`;
+ if(kind!=='hr')return `<p>${saved}</p>`;
+ const n=connectEmail(t,r),read=(t.lifecycle?.acknowledgements||[]).find(a=>a.kind==='hr-assessment'&&a.ref===r.id);
+ const email=!n?'Email to trainee: not requested. Use “Email assessment to trainee” in the history below.':n.status==='Sent'?'✓ Emailed to '+esc(n.to)+' · '+dt(n.sentAt):['Pending','Queued','Sending'].includes(n.status)&&!n.error?'Email to '+esc(n.to)+' is being sent…':'Email to trainee not delivered'+(n.error?': '+esc(n.error):'')+'. Check Email delivery.';
+ return `<p>${saved}</p><p class="muted">${email}${read?'<br>✓ Acknowledged by trainee · '+dt(read.at):n?.status==='Sent'?'<br>Waiting for trainee acknowledgement':''}</p>`;
+}
 function connectWorkspace(kind){
  if(!isAdmin())return empty('Administrator access required.');
  const t=current(),label=kind==='hr'?'HR head connect':'Management connect';
- return heading(label,'Optional feedback for any trainee. Separate from the training workflow.')+selectTrainee()+(t?`<div class="card"><h2>${esc(t.name)}</h2><p>${esc(t.designation)} · ${esc(trainingPurpose(t))} · ${esc(trainingPhaseLabel(t.stage,t))}</p>${button('Give feedback','transitionReview',`data-kind="${kind}"`,'primary')}</div>`+transitionPanel(t):empty('Select a trainee to give feedback.'));
+ return heading(label,'Optional feedback for any trainee. Separate from the training workflow.')+selectTrainee()+(t?`<div class="card"><h2>${esc(t.name)}</h2><p>${esc(t.designation)} · ${esc(trainingPurpose(t))} · ${esc(trainingPhaseLabel(t.stage,t))}</p>${connectStatus(t,kind)}${button(connectLatest(t,kind)?'Give new feedback':'Give feedback','transitionReview',`data-kind="${kind}"`,'primary')}</div>`+transitionPanel(t):empty('Select a trainee to give feedback.'));
 }
 
 function assessmentEmailButton(t,r){
@@ -79,4 +90,14 @@ function completionCertificatePanel(t){
 function assetAllotmentPanel(t){
  const l=t.lifecycle||{},assets=l.assets||[],sent=!!(t.finalEmailSentAt||t.communications?.final?.sentAt||l.finalEmailSentAt),received=a=>(l.acknowledgements||[]).some(r=>r.kind==='asset'&&r.ref===a.id),ready=sent&&l.assetsReviewed&&assets.every(received);
  return `<section class="card"><small>FINAL ONBOARDING STEP</small><h2>Asset Allotment</h2><p>Record the assets provided to ${esc(t.name)}. The trainee receives an email to acknowledge each asset.</p><p class="notice">${t.assetAllotmentCompletedAt?'All assets are acknowledged. Onboarding is complete.':sent?'Final onboarding email sent. Onboarding completes automatically once assets are recorded and the trainee acknowledges each one.':'Send the approved final onboarding email before allotting assets.'}</p>${assets.map(a=>`<article class="item"><div><h3>${esc(a.type)}</h3><p>${esc(a.details)} · ${dt(a.date)}</p><span class="badge">${received(a)?'Receipt acknowledged':'Waiting for trainee acknowledgement'}</span></div></article>`).join('')}${l.assetsReviewed&&!assets.length?'<p>No assets applicable: '+esc(l.assetsReviewed.reason)+'</p>':''}${t.assetAllotmentCompletedAt?completionCertificatePanel(t):''}<div class="actions">${!l.assetsReviewed&&isAdmin()?button('Record assets / no assets','lifeAssets',sent?'':'disabled','primary'):''}${t.assetAllotmentCompletedAt?'<span class="badge">Onboarding completed</span>':button('Complete asset allotment','completeAssetAllotment',ready?'':'disabled','primary')}${button('Refresh receipt status','refresh')}</div></section>`;
+}
+let connectRefreshing=false;
+async function refreshConnectStatus(){
+ const t=current();
+ if(!S||!['hrconnect','mgmtconnect'].includes(view)||!t||document.hidden||connectRefreshing||$('modal')?.open)return;
+ // Only while an email is on its way, so an idle tab does not keep querying the database.
+ const r=connectLatest(t,'hr'),n=r&&connectEmail(t,r);
+ if(!n||n.error||!['Pending','Queued','Sending'].includes(n.status))return;
+ connectRefreshing=true;const snapshot=S,watched=x=>JSON.stringify([(x?.transitionAssessments||[]).length,(x?.lifecycle?.notifications||[]).map(n=>[n.id,n.status]),(x?.lifecycle?.acknowledgements||[]).length]);
+ try{const next=await api('state');if(S===snapshot&&!$('modal')?.open&&['hrconnect','mgmtconnect'].includes(view)){const changed=watched(next.trainees.find(x=>x.id===t.id))!==watched(t);S=next;if(changed)render();}}catch{}finally{connectRefreshing=false;}
 }

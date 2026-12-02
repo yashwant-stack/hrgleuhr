@@ -1852,3 +1852,4 @@ async function refreshEmailDelivery(){
  try{const next=await api('state');if(view==='outbox'&&S===snapshot&&!$('modal')?.open){S=next;render();}}catch{}finally{emailRefreshing=false;}
 }
 setInterval(refreshEmailDelivery,5000);
+setInterval(refreshConnectStatus,10000);

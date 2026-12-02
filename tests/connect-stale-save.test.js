@@ -41,3 +41,20 @@ test('other save errors are shown, not retried',async ctx=>{
  await assert.rejects(p.page.mutateLatest('saveTransitionAssessment',{traineeId:p.id,version:p.trainee().version,kind:'hr',answers:{...hr,gaps:''}}),/Please complete/);
  assert.equal(p.trainee().transitionAssessments,undefined);assert.equal(p.sent.length,0);
 });
+
+test('connect page shows that feedback was sent and whether the trainee email went out',()=>{
+ const page=vm.createContext({esc:String,dt:v=>v.slice(0,10)});
+ vm.runInContext(source.slice(source.indexOf('const connectLatest'),source.indexOf('function connectWorkspace')),page);
+ const t={transitionAssessments:[],lifecycle:{notifications:[],acknowledgements:[]}};
+ assert.match(page.connectStatus(t,'hr'),/No feedback given yet/);
+ t.transitionAssessments.push({id:'old',kind:'hr',name:'HR',at:'2026-11-01T00:00:00Z'},{id:'m',kind:'management',name:'Head',at:'2026-11-05T00:00:00Z'},{id:'r',kind:'hr',name:'HR',at:'2026-12-02T00:00:00Z'});
+ t.lifecycle.notifications.push({assessmentId:'r',status:'Queued',to:'learner@example.test'});
+ assert.match(page.connectStatus(t,'hr'),/Feedback sent.*2026-12-02[\s\S]*is being sent/);
+ Object.assign(t.lifecycle.notifications[0],{status:'Sent',sentAt:'2026-12-02T00:01:00Z'});
+ assert.match(page.connectStatus(t,'hr'),/Emailed to learner@example\.test[\s\S]*Waiting for trainee acknowledgement/);
+ t.lifecycle.acknowledgements.push({kind:'hr-assessment',ref:'r',at:'2026-12-03T00:00:00Z'});
+ assert.match(page.connectStatus(t,'hr'),/Acknowledged by trainee · 2026-12-03/);
+ Object.assign(t.lifecycle.notifications[0],{status:'Failed',error:'SMTP down'});
+ assert.match(page.connectStatus(t,'hr'),/not delivered: SMTP down/);
+ assert.match(page.connectStatus(t,'management'),/Feedback saved.*Head · 2026-11-05/);assert.doesNotMatch(page.connectStatus(t,'management'),/Email/);
+});

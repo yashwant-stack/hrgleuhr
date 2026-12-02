@@ -5,6 +5,8 @@ import {createHash} from 'node:crypto';
 import {id,now} from './store.js';
 import {letterPdf} from './letter-pdf.js';
 import {finalMissing} from './lifecycle.js';
+import {certificatePdf} from './certificate-pdf.js';
+import {COMPLETION_CERTIFICATE,completionCertificate} from './onboarding-completion.js';
 export async function deliverLifecycleMail({store,mailer,traineeId}){
  const db=store.data,settings=db.lifecycleSettings||{},t=db.trainees.find(t=>t.id===traineeId);if(!t)return;
  const l=t.lifecycle||{},p=t.flowEnabled?null:l.plan;
@@ -30,6 +32,7 @@ export async function deliverLifecycleMail({store,mailer,traineeId}){
  if(!n.to||!mailer.configured||(['welcome','final'].includes(n.kind)&&(!settings.hrHeadEmail||!settings.managementEmails||!settings.departmentEmails))){store.transaction(()=>{n.error=!mailer.configured?'SMTP not configured':'Configure required HR Head, management and department recipients';});continue;}
  const delivery=(['handover-feedback-admin','training-restart','training-handover'].includes(n.kind)||n.key?.startsWith('ack:'))?{to:n.to,cc:''}:managementRecipients(settings,n.kind,n.to,n.cc);if(!delivery.to&&!delivery.cc){store.transaction(()=>{n.status='In-app only';n.error='Top management email is limited to joining, handover and certification.';});continue;}
  let attachments=[];if(['welcome','final'].includes(n.kind)){const bytes=await letterPdf({subject:n.kind==='welcome'?'Welcome & designation training plan':'Final training completion certificate',body:n.body,name:t.name,designation:t.designation,clinic:t.branch,department:t.department});attachments=[{filename:n.kind==='welcome'?'Welcome-and-training-plan.pdf':'Training-completion-certificate.pdf',content:bytes,contentType:'application/pdf'}];}
+ if(n.kind===COMPLETION_CERTIFICATE&&t.completionCertificate){const bytes=await certificatePdf({subject:n.title,name:t.name,designation:t.designation,clinic:t.branch,department:t.department,certificate:completionCertificate(t)});attachments=[{filename:'Training-completion-certificate.pdf',content:bytes,contentType:'application/pdf'}];}
  // Format pending requests from older releases too, using only the request's own token.
  let content={body:n.body,html:n.portalUrl?trainingEmail({title:n.title,body:n.body,url:n.portalUrl,action:n.kind==='correction'?'Review correction request':'Open assigned training'}):undefined};
  const acknowledgement=db.ackTokens?.find(a=>a.traineeId===t.id&&n.key==='ack:'+a.hash);

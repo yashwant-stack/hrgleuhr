@@ -554,7 +554,7 @@ function trainingPhaseProgress(t){
  return `<div class="phase-arrow" aria-label="Training phase progress">${phases.map((phase,i)=>{
   const active=canonicalPhase(phase)===canonicalPhase(t.stage);
   const done=active?!!t.journey?.Finish?.complete:!!(t.phaseHistory?.some(p=>canonicalPhase(p.phase)===phase)||t.handovers?.some(h=>canonicalPhase(h.stage)===phase&&h.status==='Completed'));
-  return `<span class="${active?'is-current ':''}${done?'done':''}" ${active?'aria-current="step"':''}><strong>${done?'✓ ':''}${esc(trainingPhaseLabel(phase,t))}</strong>${done?'<small>Completed</small>':''}${active?'<small>Current phase</small>':''}</span>${i<phases.length-1?'<b aria-hidden="true">→</b>':''}`;
+  return `<span class="${active?'is-current ':''}${done?'done':''}" ${active?'aria-current="step"':''}><strong>${done?'✓ ':''}${esc(trainingPhaseLabel(phase,t))}</strong>${done?'<small>Completed</small>':active?'<small>Current phase</small>':''}</span>${i<phases.length-1?'<b aria-hidden="true">→</b>':''}`;
  }).join('')}</div>`;
 }
 
@@ -1830,10 +1830,10 @@ function hasFlowDraft(){
 }
 async function refreshAcknowledgementStatus(){
  const t=current(),step=selectedFlowStep,snapshot=S;
- if(!['trainees','tests'].includes(view)||document.querySelector('#finalFeedbackForm')||flowSaving||acknowledgementRefreshing||document.hidden||!t?.flowEnabled||section!=='Training stages'||$('modal')?.open||hasFlowDraft()||document.querySelector('[data-action="flowSaveChecklist"]')?.textContent==='Saving…')return;
+ if(!['trainees','tests'].includes(view)||document.querySelector('#finalFeedbackForm')||flowSaving||acknowledgementRefreshing||document.hidden||!(t?.flowEnabled||t?.stage==='Asset Allotment')||section!=='Training stages'||$('modal')?.open||hasFlowDraft()||document.querySelector('[data-action="flowSaveChecklist"]')?.textContent==='Saving…')return;
  acknowledgementRefreshing=true;
  try{const next=await api('state');const updated=next.trainees.find(x=>x.id===t.id);
- if(!flowSaving&&S===snapshot&&selected===t.id&&section==='Training stages'&&selectedFlowStep===step&&!$('modal')?.open&&!hasFlowDraft()&&updated){const changed=JSON.stringify([updated.trainingFlowStatus,updated.practicalMentor,updated.lifecycle?.acknowledgements,updated.flowRecord,updated.flowCriteria,updated.communications])!==JSON.stringify([t.trainingFlowStatus,t.practicalMentor,t.lifecycle?.acknowledgements,t.flowRecord,t.flowCriteria,t.communications]);S=next;if(changed)render();}
+ if(!flowSaving&&S===snapshot&&selected===t.id&&section==='Training stages'&&selectedFlowStep===step&&!$('modal')?.open&&!hasFlowDraft()&&updated){const watched=x=>JSON.stringify([x.trainingFlowStatus,x.practicalMentor,x.lifecycle?.acknowledgements,x.flowRecord,x.flowCriteria,x.communications,x.status,x.stage,x.assetAllotmentCompletedAt,(x.lifecycle?.notifications||[]).map(n=>[n.id,n.status])]),changed=watched(updated)!==watched(t);S=next;if(changed)render();}
  }catch{}finally{acknowledgementRefreshing=false;}
 }
 setInterval(refreshAcknowledgementStatus,10000);

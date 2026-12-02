@@ -153,8 +153,31 @@ async function refresh(nextState) {
     else toast('Sign in with an administrator account to approve this correction request.');
   }
 }
-async function mutate(action, payload = {}) {
-  const result = await api(action, payload, true);
+// What people edit on a trainee record. Email receipts, trainee acknowledgements and trainee
+// feedback also change the record in the background; those must never block a save.
+const BACKGROUND_FIELDS=new Set(['version','journey','materialSharingStates','trainingFlowStatus','flowRecord','evaluationPassScore','flowCriteria','issuedCertificates','welcomeDocuments','curriculum','finalReadiness','practicalMentor','mentorReady','mentorPlan','handoverSummary','letterMaterialIds','removedMaterials','materialIds','summary','activeTraining','overallProgress','phaseScore','testModules','feedback','handoverFeedback','lifecycle','communications']);
+const BACKGROUND_LIFECYCLE=new Set(['acknowledgements','notifications','events','feedback','phases','completedDays','totalDays','elapsedDays','remainingDays','expectedCompletion','actualCompletion','phaseMissing','finalMissing','declaration','welcomeSentAt','finalEmailSentAt']);
+const DELIVERY_FIELDS=new Set(['sentAt','sentBy','status','lastError','messageId','accepted']);
+function editFingerprint(t){
+  if(!t)return null;
+  const without=(value,skip)=>Object.fromEntries(Object.entries(value||{}).filter(([key])=>!skip.has(key)));
+  const stable=v=>Array.isArray(v)?v.map(stable):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])):v;
+  return JSON.stringify(stable({...without(t,BACKGROUND_FIELDS),lifecycle:without(t.lifecycle,BACKGROUND_LIFECYCLE),communications:Object.fromEntries(Object.entries(t.communications||{}).map(([kind,d])=>[kind,without(d,DELIVERY_FIELDS)]))}));
+}
+// Saves, and recovers when the server reports "Record changed":
+// - only background activity changed (or `always`, for saves that just add a new entry): save again with the latest record;
+// - someone edited the record: load the latest, keep what is typed, and ask for one more look before saving.
+async function mutate(action, payload = {}, always = false) {
+  let result;
+  try { result = await api(action, payload, true); }
+  catch (error) {
+    if (error.status !== 409 || !String(error.message).startsWith('Record changed') || !payload?.traineeId) throw error;
+    const before = S?.trainees.find(t => t.id === payload.traineeId), next = await api('state'), latest = next.trainees.find(t => t.id === payload.traineeId);
+    if (!latest) { await refresh(next); throw Error('This trainee is no longer available in your workspace.'); }
+    S = next; // the next save uses the latest record
+    if (!always && editFingerprint(before) !== editFingerprint(latest)) throw Error('This record was updated by someone else while you were working. The latest details are now loaded. Check your entries and save again.');
+    result = await api(action, { ...payload, version: latest.version }, true);
+  }
   await refresh(result.state);
   return result;
 }

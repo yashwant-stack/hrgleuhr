@@ -1,7 +1,9 @@
 import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
 import {createApp} from '../server.js';
 const source=fs.readFileSync(new URL('../public/transition-ui.js',import.meta.url),'utf8');
-const helper=source.slice(source.indexOf('async function mutateLatest'),source.indexOf('async function handleTransition'));
+const appSource=fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
+// The shared save routine from app.js plus the always-retry wrapper used by the connect pages.
+const helper=appSource.slice(appSource.indexOf('const BACKGROUND_FIELDS'),appSource.indexOf('let flowSaving'))+source.slice(source.indexOf('const mutateLatest'),source.indexOf('async function handleTransition'));
 
 // Runs the browser's save helper against a real server, starting from a page loaded earlier.
 async function portal(ctx){
@@ -14,8 +16,8 @@ async function portal(ctx){
  await call('/api/setup',{name:'HR',email:'hr@example.test',password:'test-password-long'});
  const created=await api('createTrainee',{name:'Demo Learner',designation:'Counsellor',email:'learner@example.test',branch:'Demo',department:'Training',ownerId:app.store.data.users[0].id});
  const trainee=()=>app.store.data.trainees.find(t=>t.id===created.id);
- const page=vm.createContext({api,S:await api('state'),Error});
- vm.runInContext('async function refresh(next){S=next||await api("state");}async function mutate(action,p={}){const result=await api(action,p,true);await refresh(result.state);return result;}'+helper,page);
+ const page=vm.createContext({api,__state:await api('state'),Error});
+ vm.runInContext('var S=__state;async function refresh(next){S=next||await api("state");}'+helper+';globalThis.mutateLatest=mutateLatest;',page);
  return {app,api,sent,trainee,page,id:created.id};
 }
 const hr={departments:'Complete',discipline:'Satisfactory',feedback:'Yes',gaps:'None',documentation:'Yes'};

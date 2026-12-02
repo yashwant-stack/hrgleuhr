@@ -32,9 +32,9 @@ function bindFinalFeedback(){
  $('f-decision').onchange=update;update();
  form.onsubmit=async e=>{
   e.preventDefault();if(!form.reportValidity())return;
-  const p=Object.fromEntries(new FormData(form)),t=current(),button=$('saveFinalFeedback');
+  const p=Object.fromEntries(new FormData(form)),button=$('saveFinalFeedback');
   button.disabled=true;button.textContent='Saving…';$('finalFeedbackError').textContent='';
-  try{await mutate('finalFeedback',{...p,traineeId:t.id,version:t.version});selectedFlowStep=null;section='Training stages';render();toast(p.decision==='restart'?'Training restarted. Assigned trainer and HR have been notified in the portal; email delivery is being processed.':p.decision==='continue'?'Feedback confirmed. Review and send the final onboarding email.':'Feedback saved and emailed to the trainee. Status for HR and management is shown above the form.');}
+  try{const t=current();await mutate('finalFeedback',{...p,traineeId:t.id,version:t.version});selectedFlowStep=null;section='Training stages';render();toast(p.decision==='restart'?'Training restarted. Assigned trainer and HR have been notified in the portal; email delivery is being processed.':p.decision==='continue'?'Feedback confirmed. Review and send the final onboarding email.':'Feedback saved and emailed to the trainee. Status for HR and management is shown above the form.');}
   catch(error){if($('finalFeedbackError'))$('finalFeedbackError').textContent=error.message;}
   finally{if(button.isConnected){button.disabled=false;update();}}
  };
@@ -50,18 +50,8 @@ function transitionPanel(t){
  const rows=t.transitionAssessments||[],feedback=t.handoverFeedback||[];
  return `<details class="card transition-review" ${document.querySelector('.transition-review')?.open||['hrconnect','mgmtconnect'].includes(view)?'open':''}><summary><strong>Feedback & connect history</strong><span class="muted"> · ${rows.length} reviews · ${feedback.length} trainee responses</span></summary><p>Optional feedback, saved in this trainee’s profile. It does not block training.</p><label class="answer"><input type="checkbox" data-action="completionFeedback" ${t.completionFeedbackEnabled!==false?'checked':''}> Email trainee a feedback request after each completed module or department</label><div class="actions">${button('Trainer review','transitionReview','data-kind="trainer"')}</div>${[...rows].reverse().map(r=>`<article class="item"><div><span class="badge">${esc(r.kind==='trainer'?'Department trainer':r.kind==='hr'?'HR head connect':'Management connect')}</span><h3>${esc(trainingPhaseLabel(r.phase,t))}</h3><p>${esc(r.name||r.by)} · ${dt(r.at)}</p>${button('View answers','transitionView',`data-id="${r.id}"`)}${r.kind==='hr'&&isAdmin()?assessmentEmailButton(t,r):''}</div></article>`).join('')}${feedback.map(r=>`<article class="item"><div><h3>Trainee feedback · ${esc(r.moduleTitle||r.phase||'Department')}</h3><p>${esc(t.name)} · ${r.rating}/5 stars · ${dt(r.at)}</p>${r.answers?button('View trainee answers','transitionView',`data-id="${r.id}" data-kind="trainee"`):''}</div></article>`).join('')}</details>`;
 }
-// A review only adds a new record. If the trainee acknowledged an email or an email was
-// delivered while this page was open, load the latest record and save once more.
-async function mutateLatest(action,p){
- try{return await mutate(action,p);}
- catch(error){
-  if(error.status!==409||!error.message.startsWith('Record changed'))throw error;
-  const next=await api('state'),latest=next.trainees.find(t=>t.id===p.traineeId);
-  if(!latest){await refresh(next);throw Error('This trainee is no longer available in your workspace.');}
-  S=next;
-  return mutate(action,{...p,version:latest.version});
- }
-}
+// A review, receipt or resend only adds a new entry, so it is always saved against the latest record.
+const mutateLatest=(action,p)=>mutate(action,p,true);
 async function handleTransition(action,b){
  if(action==='viewTraineeFeedback'){await showTraineeFeedback(b.dataset.trainee||current().id);return true;}
  if(action==='completionFeedback'){await mutateLatest('completionFeedback',payload({enabled:b.checked}));return true;}

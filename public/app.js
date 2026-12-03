@@ -940,8 +940,8 @@ function usersView() {
         item(
           u.name,
           `${u.email} · ${u.systemAdmin?'System Admin':u.role}${u.active ? "" : " · Disabled"} · ${Array.isArray(u.access)?`Custom access: ${(u.sections||[]).length} section${(u.sections||[]).length===1?'':'s'}`:'Full access'}`,
-          u.branch || "",
-          S.user.canManageUsers?button("Edit access", "editUser", `data-id="${u.id}"`):"",
+          (u.branch || "")+(u.passwordSet===false?(u.branch?'\n':'')+(u.linkSentAt?'Invited '+dt(u.linkSentAt)+' · has not set a password yet':'No password yet · send a password link'):''),
+          S.user.canManageUsers?button("Edit access", "editUser", `data-id="${u.id}"`)+(u.active?button(u.passwordSet===false?"Resend invitation":"Email password link","sendPasswordLink",`data-id="${u.id}"`):""):"",
         ),
       )
       .join("")
@@ -1629,12 +1629,11 @@ async function handle(action, b) {
         field("email", "Email", "", "email", [], true) +
         field(
           "password",
-          "Password (at least 10 characters)",
+          "Password (optional)",
           "",
           "password",
-          [],
-          true,
         ) +
+        '<p class="muted">Leave the password empty to email this person a personal link. They choose their own password, and nobody else sees it.</p>' +
         field(
           "role",
           "Access",
@@ -1648,10 +1647,17 @@ async function handle(action, b) {
         ) +
         field("branch", "Clinic / department") +
         accessFields("trainer", null, false),
-      (p) => mutate("createUser", { ...withoutAccessBoxes(p), access: chosenAccess(p) }),
+      async (p) => { await mutate("createUser", { ...withoutAccessBoxes(p), access: chosenAccess(p) }); if(!p.password) setTimeout(()=>toast('User added. A set-password link is on its way to '+p.email+'.'),0); },
       "Create user",
     );
+    // Optional here: the shared password field would otherwise insist on 10 characters even when left empty.
+    $("f-password").removeAttribute("minlength");$("f-password").placeholder="At least 10 characters, or leave empty";
     bindAccessFields();
+    return;
+  }
+  if (action === "sendPasswordLink") {
+    const u = S.users.find((u) => u.id === key);
+    modal(u.passwordSet===false?"Resend invitation":"Email password link",`<p>Email ${esc(u.name)} (${esc(u.email)}) a personal link to choose ${u.passwordSet===false?'a':'a new'} password?</p><p class="muted">The link works once and expires in 7 days. Any earlier link stops working.${u.passwordSet===false?'':' Their current password keeps working until they choose a new one.'}</p>`,async()=>{await mutate("sendPasswordLink",{id:key});setTimeout(()=>toast('Password link is on its way to '+u.email+'.'),0);},"Send link");
     return;
   }
   if (action === "editUser") {

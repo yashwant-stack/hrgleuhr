@@ -17,6 +17,7 @@ import {saveFinalFeedback,sendFeedbackToManagement} from './final-feedback.js';
 import {mailJobActive,recoverMailJobs} from './mail-queue.js';
 import {deliverLifecycleMail} from './lifecycle-mail.js';
 import {ticketAction} from './tickets.js';
+import {issuePasswordLink,passwordLinkAction,passwordLinkEmail,provisionPortalUsers} from './user-invites.js';
 import {mentorPlan,mentorHistoryText} from './mentor-plan.js';
 import {canonicalPhase,orderedPhases} from './training-phases.js';
 import {clinics,departments} from './people-options.js';
@@ -99,8 +100,8 @@ function score(v, max = 10, min = 0) {
   return n;
 }
 function safeUser(u) {
-  const { password, ...rest } = u;
-  return {...rest,systemAdmin:isSystemAdmin(u),access:u.access??null,sections:allowedSections(u)};
+  const { password, passwordLink, ...rest } = u;
+  return {...rest,passwordSet:!!password,linkSentAt:passwordLink&&passwordLink.expiresAt>Date.now()?passwordLink.at:null,systemAdmin:isSystemAdmin(u),access:u.access??null,sections:allowedSections(u)};
 }
 function admin(u) {
   if (u.role !== "admin") fail("HR/admin access required", 403);
@@ -182,6 +183,25 @@ export function createApp({
     if (!u) fail("Please sign in", 401);
     return u;
   };
+  const portalOrigin=()=>hosted?appUrl():'http://localhost:'+(process.env.PORT||3000);
+  // The link is kept out of the stored email record (HR can read Email delivery); only the mail server receives it.
+  const userLinks=[];
+  function queueUserLink(db,user,invited,sentBy,url=issuePasswordLink(user,portalOrigin())){
+    const mail=passwordLinkEmail({user,url,invited}),record={id:id(),kind:'user-link',userId:user.id,to:user.email,subject:mail.subject,body:invited?'Account invitation with a personal set-password link.':'Personal link to choose a new password.',status:'Sending',at:now(),sentBy};
+    (db.outbox??=[]).push(record);userLinks.push({record,mail});
+  }
+  async function sendUserLinks(){
+    for(const {record,mail} of userLinks.splice(0)){
+      try{const result=await mailer.send({id:record.id,to:record.to,cc:'',subject:mail.subject,body:mail.body,html:mail.html,attachments:[]});store.transaction(()=>{if(result?.queued)record.status='Queued';else{record.status='Sent';record.sentAt=now();record.messageId=result?.messageId;}});}
+      catch(e){store.transaction(()=>{record.status=e.deliveryState==='uncertain'?'Delivery uncertain':'Failed';record.error=String(e.message).slice(0,500);});}
+    }
+  }
+  // Hosted only: accounts named in the PORTAL_USERS setting are created once and invited by email.
+  async function provisionConfiguredUsers(){
+    if(!hosted||!process.env.PORTAL_USERS||!store.data.users.length||!mailer.configured)return;
+    const result=store.transaction(db=>{const result=provisionPortalUsers(db,process.env.PORTAL_USERS,portalOrigin());for(const {user,url} of result?.invites||[])queueUserLink(db,user,true,'Portal setup',url);return result;});
+    if(result){console.log('Portal users set up',{invited:result.invites.length,raised:result.raised});await sendUserLinks();}
+  }
   function login(res, u) {
     const token = randomBytes(32).toString("hex");
     sessions.set(token, { uid: u.id, until: Date.now() + 12 * 3600000 });
@@ -694,9 +714,12 @@ export function createApp({
         const mail = email(p.email);
         if (db.users.some((x) => x.email === mail))
           fail("Email already exists");
-        const password = required(p.password, "Password", 200);
-        if (password.length < 10)
+        // No password: the person is emailed a personal link and chooses their own.
+        const password = text(p.password, 200);
+        if (password && password.length < 10)
           fail("Use at least 10 characters for the password");
+        if (!password && !mailer.configured)
+          fail("Email sending is not set up, so a set-password link cannot be sent. Enter a password instead.");
         const role = p.role === "admin" ? "admin" : "trainer",
           user = {
             id: id(),
@@ -705,13 +728,26 @@ export function createApp({
             role,
             branch: text(p.branch),
             active: true,
-            password: passwordHash(password),
+            ...(password ? { password: passwordHash(password) } : {}),
           };
         const access = normalizeAccess(role, p.access);
         if (access) user.access = access;
         db.users.push(user);
         audit(db, u, "User added", null, mail);
+        if (!password) queueUserLink(db, user, true, u.email);
         return safeUser(user);
+      }
+      if (name === "sendPasswordLink") {
+        admin(u);
+        if(!canManageUsers(db,u)) fail("Only the System Admin can manage user access",403);
+        const user = db.users.find((x) => x.id === p.id);
+        if (!user) fail("User not found");
+        if (!user.active) fail("Enable this account before sending a password link");
+        if (!mailer.configured) fail("Email sending is not set up");
+        if ((db.outbox||[]).some(m=>m.kind==='user-link'&&m.userId===user.id&&Date.now()-Date.parse(m.at)<60000)) fail("A link was just sent. Wait one minute before sending another.",409);
+        queueUserLink(db, user, !user.password, u.email);
+        audit(db, u, "Password link sent", null, user.email);
+        return { ok: true };
       }
       if (name === "updateUser") {
         admin(u);
@@ -1089,6 +1125,7 @@ export function createApp({
         fail("Cross-site request blocked", 403);
       const url = new URL(req.url, `http://${host}`);
       if (url.pathname === "/api/health") return send(200, { ok: true });
+      await provisionConfiguredUsers();
       if (url.pathname === "/api/session" && req.method === "GET") {
         let user = null;
         try {
@@ -1125,6 +1162,7 @@ export function createApp({
         }
         if (!p || typeof p !== "object" || Array.isArray(p))
           fail("Invalid request");
+        if(url.pathname==='/api/password-link'){const result=store.transaction(db=>passwordLinkAction(db,p));if(result.userId){for(const [k,s] of sessions)if(s.uid===result.userId)sessions.delete(k);}const {userId,...safe}=result;return send(200,safe);}
         if(url.pathname==='/api/ack'){const result=store.transaction(db=>{const result=acknowledgementAction(db,p);if(result.traineeId)completeOnboardingWhenReady(db,db.trainees.find(t=>t.id===result.traineeId));return result;});if(result.traineeId)await deliverLifecycleMail({store,mailer,traineeId:result.traineeId});const {traineeId,...safe}=result;return send(200,safe);}
         if (url.pathname === "/api/setup") {
           if (store.data.users.length) fail("Setup already completed", 409);
@@ -1150,7 +1188,7 @@ export function createApp({
           const u = store.data.users.find(
             (u) => u.email === text(p.email).toLowerCase() && u.active,
           );
-          if (!u || !passwordMatches(text(p.password, 200), u.password)) {
+          if (!u || !u.password || !passwordMatches(text(p.password, 200), u.password)) {
             attempts.set(key, {
               count: (limit?.until > Date.now() ? limit.count : 0) + 1,
               until: Date.now() + 900000,
@@ -1171,6 +1209,7 @@ export function createApp({
         }
         if (url.pathname === "/api/action"){
           const result=await action(u,p.action,p.payload||{});
+          if(userLinks.length)await sendUserLinks();
           if(p.action==='lifecycleSettings'){for(const t of store.data.trainees.filter(t=>t.lifecycle?.plan&&t.status!=='Completed').slice(0,5))await deliverLifecycleMail({store,mailer,traineeId:t.id});}
           if(p.payload?.traineeId&&['saveTransitionAssessment','emailTransitionAssessment','completeAssetAllotment','sendCompletionCertificate','resendAssetReceipt','sendFeedbackToManagement','finalFeedback','module','certificate','sendLearningEmail','flowChecklist','flowEvaluation','flowComplete','flowResendAcknowledgement','mentorTask','completeMaterial','activateHandover','lifecyclePlan','lifecycleEvaluation','lifecycleResult','lifecycleRequestAck','lifecycleEscalate','lifecycleApproveChange','lifecycleRequestChange','lifecycleFinalMentor','lifecycleAssets','lifecycleSignoff','lifecycleFeedback','materialShareStatus','requestUnlock'].includes(p.action))await deliverLifecycleMail({store,mailer,traineeId:p.payload.traineeId});
           return send(200,p.includeState?{...result,state:snapshot(u)}:result);
@@ -1191,6 +1230,8 @@ export function createApp({
         "/curriculum-ui.js": "curriculum-ui.js",
         "/ack.html": "ack.html",
         "/ack.js": "ack.js",
+        "/set-password.html": "set-password.html",
+        "/set-password.js": "set-password.js",
         "/step-help.js": "step-help.js",
         "/ack.css": "ack.css",
         "/assessment-fields.json": "assessment-fields.json",

@@ -22,6 +22,7 @@ Hosted requests use Neon Postgres via DATABASE_URL_UNPOOLED. A direct connection
 - SMTP_FROM and SMTP_USER=mizraem@gleuhr.com
 - SMTP_PASS: required Google Workspace app password. Set in Vercel Settings > Environment Variables as a sensitive Production variable, then redeploy. Never paste it in chat.
 - GEMINI_API_KEY / GEMINI_MODEL: optional AI roleplay. Guided exercises work without it.
+- PORTAL_USERS: optional list of accounts to create once, e.g. `trainer:a@example.com, admin:b@example.com` (admin = HR access). On the next request after a deploy each new person is emailed a personal set-password link; existing accounts keep their password and are only ever raised to HR, never lowered. Changing the list adds the new entries. Keep real addresses in this setting, not in the repository.
 
 `scripts/configure-vercel.mjs` adds the non-secret values (and a new CRON_SECRET) with the Vercel CLI.
 

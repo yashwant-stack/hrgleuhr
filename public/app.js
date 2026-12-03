@@ -41,6 +41,12 @@ function applyNavigationRoute(route){
   section=route.section||'Welcome letter';moduleId=route.moduleId||null;selectedFlowStep=route.flowStep||null;
   test=null;roleplay=null;search='';status='';
 }
+// A fresh sign-in always starts on the Dashboard, whatever page was open before the session ended.
+// Links from emails (?trainee=..., ?view=mentoring) still open their page, and a reload while signed in keeps its place.
+function startAtDashboard(){
+  navigationReady=false;navigationIndex=0;history.replaceState(null,'');
+  applyNavigationRoute({view:new URLSearchParams(location.search).get('view')==='mentoring'?'mentoring':'dashboard'});
+}
 function initialiseNavigation(){
   if(navigationReady)return;
   if(pendingTrainee){
@@ -346,6 +352,7 @@ function auth(setup) {
         setup ? "/api/setup" : "/api/login",
         Object.fromEntries(new FormData(e.target)),
       );
+      startAtDashboard();
       await refresh();
     } catch (e) {
       $("loginError").textContent = e.message;

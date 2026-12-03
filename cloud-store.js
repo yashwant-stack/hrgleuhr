@@ -59,3 +59,23 @@ export async function withCloudStore(fn, { connectionString = process.env.DATABA
     finally { client.release(releaseError); }
   }
 }
+
+// Asked by the scheduled job before it does anything else. The answer is worked out inside the
+// database, so an idle check transfers a single true/false instead of the whole portal record.
+// Mirrors what the job acts on: emails waiting or mid-send, and tickets open for two hours that
+// have no escalation email yet (or whose escalation failed).
+const list=name=>`CASE WHEN jsonb_typeof(data->'${name}')='array' THEN data->'${name}' ELSE '[]'::jsonb END`;
+export async function cloudWorkPending({ connectionString = process.env.DATABASE_URL_UNPOOLED, key = 'production' } = {}) {
+  if (!connectionString) throw Error('Production database is not configured');
+  const result = await databasePool(connectionString).query(`SELECT (
+    EXISTS (SELECT 1 FROM jsonb_array_elements(${list('emailJobs')}) job WHERE job->>'status' IN ('Queued','Sending'))
+    OR EXISTS (SELECT 1 FROM jsonb_array_elements(${list('tickets')}) ticket
+      WHERE ticket->>'status' IS DISTINCT FROM 'Closed'
+        AND ticket->>'createdAt' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
+        AND (ticket->>'createdAt')::timestamptz <= now() - interval '2 hours'
+        AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(${list('outbox')}) mail
+          WHERE mail->>'id' = 'ticket-escalation-' || (ticket->>'id') AND mail->>'status' IS DISTINCT FROM 'Failed'))
+  ) AS pending FROM gleuhr_state WHERE id = $1`, [key]);
+  if (!result.rowCount) throw Error('Database has not been initialized');
+  return result.rows[0].pending;
+}

@@ -36,8 +36,8 @@ node --env-file=.env.production.local scripts/migrate-cloud.js data/database.jso
 ## Mail scheduler
 
 `/api/cron/mail` drains the email queue and escalates tickets open for two hours; it requires `Authorization: Bearer <CRON_SECRET>`. Emails are also sent right after each request, but ticket escalation and recovery of stuck emails only happen when this endpoint is called.
-- Vercel Pro/Enterprise: add `{ "path": "/api/cron/mail", "schedule": "* * * * *" }` to `crons` in `vercel.json`.
-- Vercel Hobby (daily cron only): call the endpoint every minute from an external scheduler with the Bearer header.
+- Vercel Pro/Enterprise: `vercel.json` runs it every 15 minutes (`*/15 * * * *`). Emails already go out right after each request, so this is only a safety net. Running it every minute kept the database awake around the clock and read the whole portal record each time, which used up the database plan's monthly quota within days. An idle run now asks the database a single yes/no question instead.
+- Vercel Hobby (daily cron only): call the endpoint every 15 minutes from an external scheduler with the Bearer header.
 
 ## Deploy
 

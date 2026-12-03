@@ -21,7 +21,7 @@
   "crons": [
     {
       "path": "/api/cron/mail",
-      "schedule": "* * * * *"
+      "schedule": "*/15 * * * *"
     }
   ],
   "headers": [

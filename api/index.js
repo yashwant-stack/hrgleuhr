@@ -1,7 +1,7 @@
 import {escalateOverdueTickets} from '../ticket-mail.js';
 import { createApp } from '../server.js';
 import { createMailer } from '../mailer.js';
-import { withCloudStore } from '../cloud-store.js';
+import { withCloudStore, cloudWorkPending } from '../cloud-store.js';
 import { timingSafeEqual } from 'node:crypto';
 import {waitUntil} from '@vercel/functions';
 import {queuedMailer,drainMailQueue} from '../mail-queue.js';
@@ -21,6 +21,10 @@ export default async function handler(req, res) {
   const mailer=createMailer();
   try {
     if(pathname==='/api/cron/mail'){
+      // Most runs have nothing to do: answer from a tiny database check instead of loading the whole record.
+      // If the check itself fails for any reason, fall through to the full run.
+      let pending=true;try{pending=await cloudWorkPending();}catch(error){if(error.code==='53000')throw error;}
+      if(!pending){res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});return res.end(JSON.stringify({processed:0,idle:true}));}
       await withCloudStore(store=>escalateOverdueTickets({store,mailer:queuedMailer(store,mailer)}));
       const result=await drainMailQueue({withStore:withCloudStore,mailer});
       res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});

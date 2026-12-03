@@ -49,7 +49,7 @@ test('cloud persistence, login, grading, rollback and concurrent writes', {skip:
   assert.equal(nextDraft.attachments[0].id,shared.id);assert.equal(nextDraft.to,'next@example.test');assert.equal(nextDraft.approved,false);
   const welcomePreview=await act('communicationPreview',{traineeId:next.id,kind:'welcome'});
   assert.match(welcomePreview.html,/PEOPLE &amp; CULTURE/);assert.equal(Buffer.from(welcomePreview.file.base64,'base64').subarray(0,5).toString(),'%PDF-');
-  const learner=await act('createTrainee',{name:'Curriculum '+key,email:'curriculum@example.test',designation:'Regional Head',ownerId:owner,branch:'Test clinic',department:'Training',purpose:'Reskilling',trainingPhase:'Operations Training'});
+  const learner=await act('createTrainee',{name:'Curriculum '+key,email:'curriculum@example.test',designation:'Regional Head',ownerId:owner,branch:'Test clinic',department:'Training',purpose:'Revaluation',trainingPhase:'Operations Training'});
   const curriculumLearner=(await act('state')).trainees.find(t=>t.id===learner.id);
   assert.equal(curriculumLearner.curriculum.duration,18);assert.ok(curriculumLearner.activeTraining.checklist.some(r=>r.curriculumId==='rh-m5-6'));
   const curriculumFile=await act('curriculumDownload',{traineeId:learner.id});assert.equal(Buffer.from(curriculumFile.base64,'base64').subarray(0,5).toString(),'%PDF-');

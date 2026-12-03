@@ -46,7 +46,7 @@ export default async function handler(req, res) {
     res.end(output.body);
     if(queued)waitUntil(drainMailQueue({withStore:withCloudStore,mailer}).catch(error=>console.error('Email worker failed',{code:error.code||'worker_error'})));
   } catch (error) {
-    console.error('Cloud request failed', { code: error.code || 'database_unavailable' });
+    console.error('Cloud request failed', { code: error.code || 'database_unavailable', reason: String(error.message||'').split('\n')[0].replace(/postgres(ql)?:\/\/\S+/gi,'[address]').slice(0,200) });
     res.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Retry-After': '10' });
     res.end(JSON.stringify({ error: 'The database is temporarily unavailable. Please retry shortly.' }));
   }

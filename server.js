@@ -1125,7 +1125,7 @@ export function createApp({
         fail("Cross-site request blocked", 403);
       const url = new URL(req.url, `http://${host}`);
       if (url.pathname === "/api/health") return send(200, { ok: true });
-      await provisionConfiguredUsers();
+      try{await provisionConfiguredUsers();}catch(error){console.error('Portal user setup failed',{reason:String(error.message||'').slice(0,200)});}
       if (url.pathname === "/api/session" && req.method === "GET") {
         let user = null;
         try {

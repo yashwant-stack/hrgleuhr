@@ -19,7 +19,7 @@ const dt = (x) =>
 const today = () => new Date().toLocaleDateString("en-CA");
 const selectedTrainees = new Set();
 let S = null,
-  view = new URLSearchParams(location.search).get("view")==="mentoring"?"mentoring":"dashboard",
+  view = linkedView(),
   selected = null,
   section = "Progress report",
   moduleId = null,
@@ -34,18 +34,21 @@ let pendingTrainee=new URLSearchParams(location.search).get('trainee');
 let pendingCorrection=new URLSearchParams(location.search).get('correction');
 let selectedFlowStep=null;
 let navigationReady=false, navigationRestoring=false, navigationUndo=false, navigationIndex=0;
-function navigationRoute(){return {view,selected,section,moduleId,flowStep:selectedFlowStep};}
+// Pages that can be opened directly with ?view=… in the address (used by email buttons and help links).
+function linkedView(){const v=new URLSearchParams(location.search).get("view");return ["mentoring","help","guide","roleguides"].includes(v)?v:"dashboard";}
+function navigationRoute(){return {view,selected,section,moduleId,flowStep:selectedFlowStep,help:typeof helpRouteGet==='function'?helpRouteGet():undefined};}
 function applyNavigationRoute(route){
   view=route.view||'dashboard';selected=route.selected||null;
   if(selected&&!S.trainees.some(t=>t.id===selected))selected=null;
   section=route.section||'Welcome letter';moduleId=route.moduleId||null;selectedFlowStep=route.flowStep||null;
   test=null;roleplay=null;search='';status='';
+  if(typeof helpRouteSet==='function')helpRouteSet(route.help);
 }
 // A fresh sign-in always starts on the Dashboard, whatever page was open before the session ended.
 // Links from emails (?trainee=..., ?view=mentoring) still open their page, and a reload while signed in keeps its place.
 function startAtDashboard(){
   navigationReady=false;navigationIndex=0;history.replaceState(null,'');
-  applyNavigationRoute({view:new URLSearchParams(location.search).get('view')==='mentoring'?'mentoring':'dashboard'});
+  applyNavigationRoute({view:linkedView()});
 }
 function initialiseNavigation(){
   if(navigationReady)return;
@@ -362,7 +365,7 @@ function auth(setup) {
   };
 }
 function uiIcon(name) {
-  const paths={dashboard:'<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',trainees:'<circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6m2 4a5 5 0 0 1 3 5"/>',materials:'<path d="M7 3h8l4 4v14H7zM14 3v5h5M10 12h6m-6 4h6M4 7v14"/>',academy:'<path d="m2 9 10-6 10 6-10 6zM6 12v6c4 3 8 3 12 0v-6M22 9v8"/>',resources:'<path d="M3 5h6l2 3h10v12H3z"/>',reports:'<path d="M4 3v18h17M8 16v-5m5 5V7m5 9V4"/>',outbox:'<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m3 6 9 7 9-7"/>',users:'<circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2m4-12v6m-3-3h6"/>',questions:'<path d="M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h3"/>',audit:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',templates:'<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M9 9v12"/>',system:'<path d="M4 7h16M4 17h16"/><circle cx="8" cy="7" r="3"/><circle cx="16" cy="17" r="3"/>',help:'<circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2c-2 1-2 2-2 3m0 3h.01"/>',check:'<path d="m5 12 4 4L19 6"/>',arrow:'<path d="M4 12h16m-6-6 6 6-6 6"/>'};
+  const paths={dashboard:'<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',trainees:'<circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6m2 4a5 5 0 0 1 3 5"/>',materials:'<path d="M7 3h8l4 4v14H7zM14 3v5h5M10 12h6m-6 4h6M4 7v14"/>',academy:'<path d="m2 9 10-6 10 6-10 6zM6 12v6c4 3 8 3 12 0v-6M22 9v8"/>',resources:'<path d="M3 5h6l2 3h10v12H3z"/>',reports:'<path d="M4 3v18h17M8 16v-5m5 5V7m5 9V4"/>',outbox:'<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m3 6 9 7 9-7"/>',users:'<circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2m4-12v6m-3-3h6"/>',questions:'<path d="M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h3"/>',audit:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',templates:'<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M9 9v12"/>',system:'<path d="M4 7h16M4 17h16"/><circle cx="8" cy="7" r="3"/><circle cx="16" cy="17" r="3"/>',help:'<circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2c-2 1-2 2-2 3m0 3h.01"/>',guide:'<path d="M12 6c-2-1.6-5-2-8-2v14c3 0 6 .4 8 2 2-1.6 5-2 8-2V4c-3 0-6 .4-8 2zm0 0v14"/>',roleguides:'<circle cx="12" cy="8" r="3.2"/><path d="M5.5 20a6.5 6.5 0 0 1 13 0M4 4v3m-1.5-1.5h3M20 4v3m-1.5-1.5h3"/>',check:'<path d="m5 12 4 4L19 6"/>',arrow:'<path d="M4 12h16m-6-6 6 6-6 6"/>'};
   return `<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]||paths.materials}</svg>`;
 }
 function scoreThresholdPanel(){
@@ -412,10 +415,13 @@ function shell(content) {
         ]
       : []),
 
+    ["help", "Help Center"],
+    ["guide", "User Guide"],
+    ["roleguides", "Role guides"],
   ].filter(([id])=>canOpen(id));
   const initials=S.user.name.trim().split(/\s+/).slice(0,2).map(n=>n[0]).join('');
   $("app").innerHTML =
-    `<div class="shell" data-view="${esc(view)}"><aside><a class="brand portal-brand" href="/" aria-label="Gleuhr HR Portal"><span class="portal-logo"><img src="/gleuhr-logo.png" alt="Gleuhr" width="1930" height="1934"></span><span>HR PORTAL</span></a><div class="nav-caption">WORKSPACE</div><nav aria-label="Main navigation">${links.map(([id,label])=>(id==='users'?'<div class="nav-caption">MANAGEMENT</div>':'')+button(uiIcon(id)+`<span>${esc(label)}</span>`,'nav',`data-view="${id}" ${view===id?'aria-current="page"':''}`,view===id?'active':'')).join('')}</nav><div class="aside-note"><span class="workspace-dot"></span>${cloudHosted?'Team workspace':'Local workspace'}<small>People. Progress. Possibility.</small></div></aside><main><header><div class="breadcrumb">${button('← Back','historyBack',navigationIndex>0?'':'disabled','portal-back')}Workspace <span>/</span> <strong>${esc(links.find(x=>x[0]===view)?.[1]||'Training')}</strong></div><div class="account"><span class="avatar">${esc(initials)}</span><span class="account-name"><strong>${esc(S.user.name)}</strong><small>${S.user.systemAdmin?'System Admin':isAdmin()?'HR administrator':'Trainer'}</small></span>${isAdmin()&&(S.unlockRequests||[]).some(r=>r.status==='Pending')?button('Approve corrections ('+S.unlockRequests.filter(r=>r.status==='Pending').length+')','unlockNotifications','','primary'):''}${button('Notifications ('+((S.unlockRequests||[]).filter(r=>r.status==='Pending').length+(S.lifecycleNotifications||[]).filter(n=>!n.readBy?.includes(S.user.id)).length)+')','unlockNotifications')}${button('Sign out','logout','','quiet')}</div></header><div class="page-content">${view==='tickets'||(['dashboard','trainees'].includes(view)&&!selected)?'':scoreThresholdPanel()}${['materials','academy'].includes(view)?journeyLockBanner(current()):''}${content}</div><div class="footer"><strong>gleuhr</strong><span>People & Academy · ${cloudHosted?'Team workspace':'Local workspace'}</span><span>Made for meaningful progress.</span></div></main></div>`;
+    `<div class="shell" data-view="${esc(view)}"><aside><a class="brand portal-brand" href="/" aria-label="Gleuhr HR Portal"><span class="portal-logo"><img src="/gleuhr-logo.png" alt="Gleuhr" width="1930" height="1934"></span><span>HR PORTAL</span></a><div class="nav-caption">WORKSPACE</div><nav aria-label="Main navigation">${links.map(([id,label])=>(id==='users'?'<div class="nav-caption">MANAGEMENT</div>':id==='help'?'<div class="nav-caption">HELP & GUIDES</div>':'')+button(uiIcon(id)+`<span>${esc(label)}</span>`,'nav',`data-view="${id}" ${view===id?'aria-current="page"':''}`,view===id?'active':'')).join('')}</nav><div class="aside-note"><span class="workspace-dot"></span>${cloudHosted?'Team workspace':'Local workspace'}<small>People. Progress. Possibility.</small></div></aside><main><header><div class="breadcrumb">${button('← Back','historyBack',navigationIndex>0?'':'disabled','portal-back')}Workspace <span>/</span> <strong>${esc(links.find(x=>x[0]===view)?.[1]||'Training')}</strong></div><div class="account"><span class="avatar">${esc(initials)}</span><span class="account-name"><strong>${esc(S.user.name)}</strong><small>${S.user.systemAdmin?'System Admin':isAdmin()?'HR administrator':'Trainer'}</small></span>${isAdmin()&&(S.unlockRequests||[]).some(r=>r.status==='Pending')?button('Approve corrections ('+S.unlockRequests.filter(r=>r.status==='Pending').length+')','unlockNotifications','','primary'):''}${button('Help','nav','data-view="help"','quiet')}${button('Notifications ('+((S.unlockRequests||[]).filter(r=>r.status==='Pending').length+(S.lifecycleNotifications||[]).filter(n=>!n.readBy?.includes(S.user.id)).length)+')','unlockNotifications')}${button('Sign out','logout','','quiet')}</div></header><div class="page-content">${view==='tickets'||isHelpView(view)||(['dashboard','trainees'].includes(view)&&!selected)?'':scoreThresholdPanel()}${['materials','academy'].includes(view)?journeyLockBanner(current()):''}${content}</div><div class="footer"><strong>gleuhr</strong><span>People & Academy · ${cloudHosted?'Team workspace':'Local workspace'}</span><span>Made for meaningful progress.</span></div></main></div>`;
 
 }
 function heading(title, desc = "", actions = "") {
@@ -1006,6 +1012,7 @@ function render() {
   else if (view === "tickets") content = ticketsView();
   else if(view==='hrconnect'||view==='mgmtconnect')content=connectWorkspace(view==='hrconnect'?'hr':'management');
   else if(view==='mentoring')content=mentorWorkspace();
+  else if(isHelpView(view))content=helpPage(view);
   else if (view === "questions")
     content =
       heading(
@@ -1018,6 +1025,7 @@ function render() {
   shell(content);
   bindForms();
   bindFinalFeedback();
+  bindHelp();
   if(current()?.journey?.Handover?.blockedBy)document.querySelectorAll('[data-action="handover"],[data-action="selectStage"]').forEach(b=>{b.disabled=true;b.title='Complete '+current().journey.Handover.blockedBy+' first';});
   lockJourneyControls();
   if (view === "templates")
@@ -1219,6 +1227,7 @@ function mentorProgressView(t,assign=true){
 }
 function mentorWorkspace(){return heading('My mentor tasks','Guide the trainee through each practical task, then confirm completion.')+((S.mentorAssignments||[]).map(t=>`<div class="card"><h2>${esc(t.name)}</h2><p>${esc(t.designation)} · ${esc(t.stage)} · ${esc(t.branch||'')}</p><p>Current trainer: ${esc(t.trainerName||'—')}</p><p class="prewrap">${esc(t.mentor.focus)}</p>${mentorTaskGate(t)?`<p class="notice">${esc(mentorTaskGate(t))} Ask the current trainer to start practical training.</p>`:''}<strong>${t.progress.complete} / ${t.progress.total} completed</strong>${t.progress.tasks.map(x=>`<div class="item"><span>${esc(x.title)}${curriculumTaskDetails(x)}</span>${x.complete?'<span class="badge">✓ Completed</span>':button('Mark complete','mentorTask',`data-trainee="${t.id}" data-id="${x.id}" ${mentorTaskGate(t)?'disabled':''}`,'primary')}</div>`).join('')}</div>`).join('')||empty('No practical mentoring assigned.'));}
 async function handle(action, b) {
+ if(action.startsWith('help'))return handleHelp(action,b);
  if(action==='openAssignedWork'){const t=S.trainees.find(t=>t.id===b.dataset.trainee);if(!t)throw Error('This trainee is not assigned to this account.');$('modal').close();selected=t.id;view='trainees';section='Training stages';selectedFlowStep=null;render();return;}
  if(action==='curriculumOpen'){section='Training plan';render();return;}
  if(action==='curriculumDownload'){downloadData(await api('curriculumDownload',payload({})));return;}
@@ -1382,6 +1391,7 @@ async function handle(action, b) {
     }
     if (roleplay && !confirm("Leave this unsaved practice?")) return;
     view = b.dataset.view;
+    helpRouteSet(null);
     if(view!=="tests")selected = null;
     if(view==="tests")section="Assessment";
     moduleId = null;

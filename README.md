@@ -104,3 +104,20 @@ The original Google Sheet is not modified and there is no automatic sheet sync. 
 
 SMTP transport reference: https://nodemailer.com/smtp
 Gemini API reference: https://ai.google.dev/api/generate-content
+
+## Help & guides
+
+Three in-portal pages under **Help & guides** in the menu (also reachable with `?view=help`, `?view=guide`, `?view=roleguides`, and from the **Help** button in the header):
+
+- **Help Center** — search, questions by topic, troubleshooting, the exact messages the portal shows, important notes and contact details (read live from the user list and Email & HR settings).
+- **User Guide** — one chapter per part of the portal, with numbered steps.
+- **Role guides** — System Admin, HR / Admin, Trainer, Practical mentor and Trainee.
+
+```text
+public/help-content.js   All help text. Edit this file to change the wording
+public/help-center.js    Draws the three pages, search and role filtering
+public/help-center.css   Styles, scoped to .help-center
+tests/help-center.test.js
+```
+
+Readers only see what their account allows: entries marked `for` are limited to those roles, and entries marked `section` disappear when that page is switched off for the user. On-screen names are written as `[[Exact label]]`; the test fails if a quoted label or error message is not found in the portal's own code, so the guide cannot describe a button that does not exist.

@@ -16,6 +16,7 @@ import {completeLearningDelivery} from './learning-delivery.js';
 import {saveFinalFeedback,sendFeedbackToManagement,traineeWorkUrl} from './final-feedback.js';
 import {mailJobActive,recoverMailJobs} from './mail-queue.js';
 import {deliverLifecycleMail} from './lifecycle-mail.js';
+import {trainingHistory,previousTrainer} from './training-history.js';
 import {ticketAction} from './tickets.js';
 import {issuePasswordLink,passwordLinkAction,passwordLinkEmail,provisionPortalUsers} from './user-invites.js';
 import {mentorPlan,mentorHistoryText} from './mentor-plan.js';
@@ -152,7 +153,9 @@ export function createApp({
   const planMember = (u, t) => !!t.lifecycle?.plan?.phases.some(ph=>[ph.trainerId,ph.mentorId].includes(u.id));
   // The assigned practical mentor can open the trainee to follow stage and progress, but cannot change it.
   const mentorOf = (u, t) => t.mentor?.userId===u.id;
-  const viewOnly = (u, t) => !access(u, t) && !planMember(u, t) && mentorOf(u, t);
+  // Why a user sees a trainee without being able to change it: they mentor it, or they trained it earlier.
+  const viewOnlyReason = (u, t) => access(u, t) || planMember(u, t) ? '' : mentorOf(u, t) ? 'mentor' : previousTrainer(u, t) ? 'previous-trainer' : '';
+  const viewOnly = (u, t) => !!viewOnlyReason(u, t);
   // Tell the trainer (and HR, who see every notification) once the mentor has confirmed the last practical task.
   const mentorTasksCompleted = (db, t, u, progress, origin) => {
     const owner=db.users.find(x=>x.id===t.ownerId)||db.users.find(x=>x.email===t.ownerEmail);
@@ -162,7 +165,7 @@ export function createApp({
   const trainee = (u, p) => {
     const t = store.data.trainees.find((t) => t.id === p.traineeId);
     if (!t) fail("Trainee not found", 404);
-    if (!access(u, t) && !planMember(u, t) && !mentorOf(u, t)) fail("This trainee is not assigned to you", 403);
+    if (!access(u, t) && !planMember(u, t) && !mentorOf(u, t) && !previousTrainer(u, t)) fail("This trainee is not assigned to you", 403);
     return t;
   };
   store.transaction(db=>{recoverMailJobs(db);for(const t of db.trainees)if(t.status!=='Completed')t.lifecycleRequired??=true;for(const n of db.lifecycleNotifications||[])if(n.status==='Sending'&&!mailJobActive(db,n.id))n.status='Delivery uncertain';for(const message of db.outbox||[])if(message.status==='Sending'&&!mailJobActive(db,message.id)){message.status='Delivery uncertain';message.error='The previous send was interrupted. Check the sent mailbox before retrying.';}});
@@ -225,7 +228,7 @@ export function createApp({
   }
   const bank = () => [...academy.questions, ...store.data.customQuestions];
   function snapshot(u) {
-    const ts = store.data.trainees.filter((t) => access(u, t)||planMember(u, t)||mentorOf(u, t));
+    const ts = store.data.trainees.filter((t) => access(u, t)||planMember(u, t)||mentorOf(u, t)||previousTrainer(u, t));
     const ids = new Set(ts.map((t) => t.id));
     return {
       user: {...safeUser(u),canManageUsers:canManageUsers(store.data,u)},
@@ -242,7 +245,7 @@ export function createApp({
         .map(safeUser),
       trainees: ts.map((t) => ({
         ...t,
-        viewOnly:viewOnly(u,t),
+        viewOnly:viewOnly(u,t),viewOnlyReason:viewOnlyReason(u,t),trainingHistory:trainingHistory(t,store.data),
         journey:journeyStatus(t,store.data.records,store.data),
         materialSharingStates:Object.fromEntries((t.approvedMaterials||[]).map(a=>[a.id,materialSharing(t,a.id)])),
         trainingFlowStatus:flowStatus(t,store.data),flowRecord:flowRecord(t),evaluationPassScore:flowPassScore(t),flowCriteria:{TheoryEvaluation:flowCriteria(t,store.data,"TheoryEvaluation"),PracticalEvaluation:flowCriteria(t,store.data,"PracticalEvaluation")},
@@ -308,7 +311,7 @@ export function createApp({
     }
     if (ACTION_SECTIONS[name] && !canAccess(u, ACTION_SECTIONS[name]))
       fail("You do not have access to this section", 403);
-    if(p?.traineeId&&!MENTOR_VIEW_ACTIONS.has(name)){const t=store.data.trainees.find(t=>t.id===p.traineeId);if(t&&viewOnly(u,t))fail('You are the practical mentor for this trainee, so this page is view-only. Confirm practical tasks in My mentor tasks; other changes are made by the trainer or HR.',403);}
+    if(p?.traineeId&&!MENTOR_VIEW_ACTIONS.has(name)){const t=store.data.trainees.find(t=>t.id===p.traineeId);const why=t&&viewOnlyReason(u,t);if(why)fail(why==='mentor'?'You are the practical mentor for this trainee, so this page is view-only. Confirm practical tasks in My mentor tasks; other changes are made by the trainer or HR.':'You trained this trainee earlier, so this page is view-only. Changes are made by the current trainer or HR.',403);}
     if(name==='curriculumDownload'){
       const t=trainee(u,p),course=curriculumFor(t.designation,store.data);if(!course)fail('No supplied curriculum for this designation',404);
       return {filename:course.key+'-training-plan.pdf',contentType:'application/pdf',base64:(await letterPdf({subject:'Training plan - '+course.designation,body:curriculumText(course),unicode:true,name:t.name,designation:t.designation})).toString('base64')};
@@ -392,7 +395,7 @@ export function createApp({
       if(old&&store.data.outbox.some(m=>m.communicationId===old.id&&['Queued','Sending','Delivery uncertain'].includes(m.status)))fail('Review the previous email delivery before proceeding',409);
       if(old?.sentAt)return {ok:true,kind,alreadySent:true};
       const subject='Training certificate — '+t.name+' — '+c.phase;
-      const body='Certificate of Training\n\nPresented to '+t.name+' ('+t.designation+')\nTraining phase: '+c.phase+'\nScore: '+(c.score==null?'Not assessed':Number(c.score).toFixed(1)+' / 10')+'\nNext training: '+(c.nextTraining||'To be assigned')+'\nIssued by: '+c.by+'\nIssue date: '+c.at+'\nCertificate ID: '+c.id+'\n\n'+(c.note||'');
+      const body='Certificate of Training\n\nPresented to '+t.name+' ('+t.designation+')\nTraining phase: '+c.phase+'\nScore: '+(c.score==null?'Not assessed':Number(c.score).toFixed(0)+' / 10')+'\nNext training: '+(c.nextTraining||'To be assigned')+'\nIssued by: '+c.by+'\nIssue date: '+c.at+'\nCertificate ID: '+c.id+'\n\n'+(c.note||'');
       const bytes=await certificatePdf({subject,name:t.name,designation:t.designation,clinic:t.branch,department:t.department,certificate:c}),attachmentId='upload-'+id();
       await store.putMaterial(attachmentId,bytes);
       if(trainee(u,p).version!==originalVersion)fail('Record changed. Refresh and try again.',409);
@@ -449,7 +452,7 @@ export function createApp({
         if(t.mentor)(t.mentorHistory??=[]).push(t.mentor);
         t.mentor={id:id(),designation:t.designation,userId:person.id,name:person.name,email:person.email,phase:t.stage,focus,startDate,tasks:practicalMentorProgress(t,db).tasks.map(x=>({topicId:x.id,title:x.title,complete:false})),by:u.email,at:now()};
         const kind='mentor:'+t.mentor.id,score=phaseScore(t,db.records,db);
-        t.communications??={};t.communications[kind]={id:id(),kind,portalUrl:origin+'/?view=mentoring',revision:1,to:person.email,cc:'',phone:'',subject:`Mentor assignment — ${t.name}`,body:`Dear ${person.name},\n\nYou have been assigned as the practical training and knowledge mentor for ${t.name}.\n\nDesignation: ${t.designation}\nClinic: ${t.branch||'—'}\nDepartment: ${t.department||'—'}\nTraining phase: ${t.stage}\nGuidance starts: ${startDate}\nCurrent score: ${score==null?'Not assessed':score.toFixed(1)+' / 10'}\n\nPractical guidance plan:\n${focus}\n\n${mentorHistoryText(t,db)}\n\nPlease guide the trainee through practical tasks, reinforce their knowledge and support their initial working days. Open My mentor tasks in the portal and confirm each task after completion. The next training step stays blocked until all practical tasks are complete.\n\nPortal: ${origin}/?view=mentoring\n\nAssigned by: ${u.email}\nHR Team, Gleuhr`,attachments:[],updatedAt:now(),updatedBy:u.email};
+        t.communications??={};t.communications[kind]={id:id(),kind,portalUrl:origin+'/?view=mentoring',revision:1,to:person.email,cc:'',phone:'',subject:`Mentor assignment — ${t.name}`,body:`Dear ${person.name},\n\nYou have been assigned as the practical training and knowledge mentor for ${t.name}.\n\nDesignation: ${t.designation}\nClinic: ${t.branch||'—'}\nDepartment: ${t.department||'—'}\nTraining phase: ${t.stage}\nGuidance starts: ${startDate}\nCurrent score: ${score==null?'Not assessed':score.toFixed(0)+' / 10'}\n\nPractical guidance plan:\n${focus}\n\n${mentorHistoryText(t,db)}\n\nPlease guide the trainee through practical tasks, reinforce their knowledge and support their initial working days. Open My mentor tasks in the portal and confirm each task after completion. The next training step stays blocked until all practical tasks are complete.\n\nPortal: ${origin}/?view=mentoring\n\nAssigned by: ${u.email}\nHR Team, Gleuhr`,attachments:[],updatedAt:now(),updatedBy:u.email};
         t.version++;audit(db,u,'Mentor assigned',t.id,person.name+' · '+focus);
       });
       try{const delivery=await communications.run(u,'communicationSend',{traineeId:t.id,kind:'mentor:'+t.mentor.id});return {ok:true,emailSent:!delivery.queued,queued:!!delivery.queued};}

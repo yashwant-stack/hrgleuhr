@@ -225,7 +225,7 @@ test("draft activation transfers phase and sends trainee feedback without emaili
  const draft=await act("draftHandover",{traineeId:t.id,stage:"Sales Training",ownerId:second.id,note:"Continue sales"},trainer);
  assert.equal(draft.status,200);
  assert.equal((await act("activateHandover",{traineeId:t.id,handoverId:draft.data.handoverId},trainer)).status,200);
- assert.equal((await act("state",{},trainer)).data.trainees.length,0);
+ {const kept=(await act("state",{},trainer)).data.trainees;assert.equal(kept.length,1);assert.equal(kept[0].viewOnly,true,"the previous trainer keeps a view-only window");assert.equal(kept[0].viewOnlyReason,"previous-trainer");}
  t=(await act("state",{},other)).data.trainees[0];
  assert.ok(t.checklist.some(i=>i.phase==="Sales Training"));
  assert.equal((await act("state")).data.outbox.length,0);

@@ -78,7 +78,7 @@ test('a trainer hands the trainee to another trainer, keeping the completed work
  r=await p.as(p.trainer,'transferAssignment',{role:'trainer',toUserId:'missing'});assert.equal(r.status,400);
  r=await p.ok(p.trainer,'transferAssignment',{role:'trainer',toUserId:p.other.id,note:'On leave next week.'});assert.equal(r.data.to.email,'other@example.test');
  const t=p.get();assert.equal(t.ownerId,p.other.id);assert.equal(t.ownerEmail,'other@example.test');assert.equal(t.trainerName,'Other Three');assert.equal(t.transfers.at(-1).from.email,'trainer@example.test');
- assert.deepEqual((await p.trainer.s.state()).trainees,[],'the previous trainer no longer has the trainee');
+ const kept=(await p.trainer.s.state()).trainees[0];assert.equal(kept.viewOnly,true,'the previous trainer keeps a view-only window');assert.equal(kept.viewOnlyReason,'previous-trainer');assert.ok(kept.trainingFlowStatus.find(s=>s.key==='TheoryEvaluation').complete);
  const mine=(await p.other.s.state()).trainees[0];assert.equal(mine.viewOnly,false);assert.ok(mine.trainingFlowStatus.find(s=>s.key==='TheoryEvaluation').complete,'completed steps are kept');
  const n=p.db.lifecycleNotifications.find(n=>n.kind==='assignment-transfer');assert.equal(n.title,'Trainer transferred — Demo Learner');assert.equal(n.to,'other@example.test, trainer@example.test');assert.equal(n.status,'Sent');
  const mail=p.sent.find(m=>m.subject==='Trainer transferred — Demo Learner');assert.ok(mail);assert.match(mail.body,/from Trainer One to Other Three \(other@example\.test\)/);assert.match(mail.body,/Note: On leave next week\./);
@@ -118,4 +118,41 @@ test('the portal offers the transfer to the right people',()=>{
  assert.equal(ctx.canTransfer({ownerId:'u2',viewOnly:true,mentor:{userId:'u1'},status:'Active'}),true,'the mentor can pass on their mentor tasks');
  assert.equal(ctx.canTransfer({ownerId:'u1',status:'Completed'}),false);
  ctx.S.user.role='admin';assert.equal(ctx.canTransfer({ownerId:'u2',status:'Active'}),true,'HR can move any trainee');
+});
+
+test('after a handover to the next department, the old and the new trainer both see the finished department',async ctx=>{
+ const p=await portal(ctx);
+ for(const task of (await p.view()).practicalMentor.tasks)await p.ok(p.mentor,'mentorTask',{taskId:task.id,complete:true,evidence:'Observed.'});
+ await p.ok(p.trainer,'flowComplete',{step:'Mentor'});await p.ok(p.trainer,'flowComplete',{step:'Practical'});
+ let v=await p.view();await p.ok(p.trainer,'flowEvaluation',{step:'PracticalEvaluation',ratings:v.flowCriteria.PracticalEvaluation.map(c=>({id:c.id,score:9}))});await p.ok(p.trainer,'flowComplete',{step:'PracticalEvaluation'});
+ const m=p.sent.filter(m=>m.subject.includes('Practical evaluation — review & acknowledge')&&m.to==='learner@example.test').at(-1),token=m.body.match(/#([a-f0-9]{64})/)[1];
+ assert.equal((await p.hr.call('/api/ack',{token,submit:true,confirm:true,name:'Demo Learner'})).status,200);
+ await p.ok({s:p.hr},'certificate',{nextTraining:'CRM & Tech Training',note:''});
+ const d=await p.ok(p.trainer,'draftHandover',{stage:'CRM & Tech Training',ownerName:'Other Three',email:'other@example.test',note:'Please continue.',mode:'Transfer'});
+ await p.ok(p.trainer,'activateHandover',{handoverId:d.data.handoverId});
+ assert.equal(p.get().stage,'CRM & Tech Training');assert.equal(p.get().ownerId,p.other.id);
+ const check=(t,label)=>{
+  assert.equal(t.stage,'CRM & Tech Training');const h=t.trainingHistory;assert.equal(h.length,1,label);const done=h[0];
+  assert.equal(done.phase,'Induction');assert.equal(done.trainer,'Trainer One');assert.equal(done.stepsDone,10,label+': every step of the finished department is kept');
+  assert.equal(done.theory.score,8);assert.equal(done.practical.score,9);assert.equal(done.certificate.by,'HR Head');
+  assert.equal(done.mentor.name,'Mentor Two');assert.equal(done.mentor.complete,done.mentor.total);assert.ok(done.mentor.total>0);
+  assert.equal(done.checklist.theory.covered,done.checklist.theory.total);assert.ok(done.checklist.rows.every(r=>r.covered));
+  assert.equal(done.steps.find(s=>s.key==='Educate').by,'trainer@example.test');assert.equal(done.steps.find(s=>s.key==='TheoryAcknowledgement').complete,true);};
+ const fresh=(await p.other.s.state()).trainees[0];assert.equal(fresh.viewOnly,false);check(fresh,'new trainer');
+ assert.ok(!fresh.trainingFlowStatus.find(s=>s.key==='Educate').complete,'the new department starts with its own steps');
+ const old=(await p.trainer.s.state()).trainees;assert.equal(old.length,1,'the previous trainer still sees the trainee');assert.equal(old[0].viewOnly,true);assert.equal(old[0].viewOnlyReason,'previous-trainer');check(old[0],'previous trainer');
+ const r=await p.as(p.trainer,'flowChecklist',{step:'Educate',rows:[]});assert.equal(r.status,403);assert.match(r.data.error,/trained this trainee earlier/);
+ check(await p.view(),'HR');
+ assert.deepEqual((await p.view()).trainingHistory.length,1);
+});
+
+test('scores are shown as whole numbers and the history panel is on the trainee page',()=>{
+ const read=f=>fs.readFileSync(new URL('../'+f,import.meta.url),'utf8');
+ for(const f of ['public/app.js','public/ack.js','public/hr-ui.js','public/workflow-ui.js','server.js','mailer.js','mentor-plan.js','handover-summary.js','certificate-pdf.js'])assert.doesNotMatch(read(f),/toFixed\(1\)/,f+' still prints a decimal score');
+ const src=read('public/app.js');assert.match(src,/\$\{journeyNav\(\)\}\$\{trainingHistoryPanel\(t\)\}/);
+ const ctx={S:{users:[{email:'a@x',name:'Asha'}]},esc:x=>String(x??''),dt:x=>'D',trainingPhaseLabel:p=>p==='Induction'?'Induction & Onboarding':p};vm.createContext(ctx);
+ vm.runInContext(src.slice(src.indexOf('function trainingHistoryPanel(t){'),src.indexOf('// Who may hand a trainee over:'))+';globalThis.panel=trainingHistoryPanel;',ctx);
+ assert.equal(ctx.panel({trainingHistory:[]}),'');
+ const html=ctx.panel({trainingHistory:[{phase:'Induction',trainer:'Asha',completedAt:'2026-12-01',stepsDone:10,steps:[{key:'Educate',label:'Educate (Theory)',complete:true,by:'a@x',at:'2026-12-01'}],theory:{score:8.45},practical:{score:8.5},checklist:{theory:{covered:2,total:2},practical:{covered:1,total:1},rows:[{topic:'Code of conduct',type:'Theory',covered:true}]},mentor:{name:'Mina',complete:3,total:3},certificate:{score:8.45,by:'HR'}}]});
+ assert.match(html,/Completed departments/);assert.match(html,/Induction &amp; Onboarding|Induction & Onboarding/);assert.match(html,/Theory 8 \/ 10 · Practical 9 \/ 10/);assert.match(html,/Mina · 3\/3 tasks/);assert.match(html,/Asha · D/);assert.doesNotMatch(html,/8\.45|8\.5/);
 });

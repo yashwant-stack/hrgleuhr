@@ -13,7 +13,7 @@ export function certificatePdf({subject,name,designation,clinic,department,certi
  text(name,215,String(name).length>40?25:35,'#a65e59','Times-Italic');text([designation,clinic,department].filter(Boolean).join('  |  '),261,11,'#75655f');
  text(certificate.phase||'Training programme',298,18,'#51363f','Helvetica-Bold');
  doc.roundedRect(225,340,390,58,8).fill('#f0e5dc');
- text(completion?(certificate.score==null?'TRAINING':'OVERALL TRAINING SCORE'):'ASSESSMENT SCORE',351,8,'#8e7972', 'Helvetica',180,230);text(certificate.score==null?(completion?'Completed':'Not assessed'):Number(certificate.score).toFixed(1)+' / 10',366,17,'#51363f','Helvetica-Bold',180,230);
+ text(completion?(certificate.score==null?'TRAINING':'OVERALL TRAINING SCORE'):'ASSESSMENT SCORE',351,8,'#8e7972', 'Helvetica',180,230);text(certificate.score==null?(completion?'Completed':'Not assessed'):Number(certificate.score).toFixed(0)+' / 10',366,17,'#51363f','Helvetica-Bold',180,230);
  text(completion?'STATUS':'NEXT TRAINING',351,8,'#8e7972','Helvetica',195,415);text(certificate.nextTraining||'Training complete',369,11,'#51363f','Helvetica',195,415);
  const date=certificate.at&&Number.isFinite(Date.parse(certificate.at))?new Date(certificate.at).toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Kolkata'}):'—';
  text(certificate.by||'HR Team',448,12,'#51363f','Helvetica-Bold',280,85);text('ISSUED BY',472,8,'#8e7972','Helvetica',280,85);

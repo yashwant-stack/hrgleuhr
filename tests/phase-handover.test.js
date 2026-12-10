@@ -24,7 +24,7 @@ test('skip directly from Induction to Operations, persist and transfer trainer a
  const saved=updated.activeTraining.checklist[0];await act('checklist',{traineeId:t.id,itemId:saved.id,covered:true},trainer);
  const second=(await act('draftHandover',{traineeId:t.id,stage:'CRM & Tech Training',email:'other@example.test'})).data;
  assert.equal((await act('activateHandover',{traineeId:t.id,handoverId:second.handoverId})).status,200);
- assert.equal((await act('state',{},trainer)).data.trainees.length,0);
+ {const kept=(await act('state',{},trainer)).data.trainees;assert.equal(kept.length,1);assert.equal(kept[0].viewOnly,true,'the previous trainer keeps a view-only window');assert.equal(kept[0].viewOnlyReason,'previous-trainer');}
  updated=(await act('state')).data.trainees[0];assert.equal(updated.stage,'CRM & Tech Training');assert.equal(updated.handovers[0].status,'Completed');assert.equal(updated.checklist.find(r=>r.id===saved.id).covered,true);
  const final=(await act('draftHandover',{traineeId:t.id,stage:'Onboard Final Email',email:'other@example.test'})).data;
  assert.equal((await act('activateHandover',{traineeId:t.id,handoverId:final.handoverId})).status,400);assert.equal((await act('state')).data.trainees[0].status,'Active');

@@ -95,7 +95,7 @@ export function emailContent(
 ) {
   const final = h.stage === "Onboard Final Email",
     s = summary(t),
-    fmt = (n) => (n === null ? "Not scored" : n.toFixed(1) + " / 10");
+    fmt = (n) => (n === null ? "Not scored" : n.toFixed(0) + " / 10");
   const phase = original.PHASES.find((p) => p.stage === h.stage);
   const guide =
     h.stage === "Asset Allotment"

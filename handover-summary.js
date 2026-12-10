@@ -2,7 +2,7 @@ import {assessmentText} from './transition-assessment.js';
 import {materials} from './training-materials.js';
 import {phaseScore} from './phase-training.js';
 const list=rows=>rows.length?rows.join('\n'):'No records yet.';
-const score=n=>n==null||n===''?'Not assessed':Number(n).toFixed(1)+' / 10';
+const score=n=>n==null||n===''?'Not assessed':Number(n).toFixed(0)+' / 10';
 const stamp=r=>[r.assessor||r.by||r.actor||r.completedBy||r.addedBy,r.at||r.coveredAt||r.completedAt].filter(Boolean).join(' · ')||'Not recorded';
 export const SUMMARY_MARKER='TRAINING HISTORY — AUTOMATIC SUMMARY';
 export function handoverSummary(t,db){

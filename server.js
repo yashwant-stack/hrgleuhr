@@ -13,7 +13,7 @@ import {managementCc} from './management-mail.js';
 import {handoverSummary} from './handover-summary.js';
 import {lifecycleAction,lifecycleSettings,lifecycleView,acknowledgementAction,issueAcknowledgement,requestCompletionFeedback,phaseMissing,finalMissing,phasePlan} from './lifecycle.js';
 import {completeLearningDelivery} from './learning-delivery.js';
-import {saveFinalFeedback,sendFeedbackToManagement} from './final-feedback.js';
+import {saveFinalFeedback,sendFeedbackToManagement,traineeWorkUrl} from './final-feedback.js';
 import {mailJobActive,recoverMailJobs} from './mail-queue.js';
 import {deliverLifecycleMail} from './lifecycle-mail.js';
 import {ticketAction} from './tickets.js';
@@ -106,6 +106,8 @@ function safeUser(u) {
 function admin(u) {
   if (u.role !== "admin") fail("HR/admin access required", 403);
 }
+// What a view-only practical mentor may call for a trainee: reading documents, and confirming their own tasks.
+const MENTOR_VIEW_ACTIONS=new Set(['mentorTask','transferAssignment','curriculumDownload','materialContent','communicationPreview','communicationAttachment','completionCertificate']);
 function access(u, t) {
   return u.role === "admin" || t.ownerId === u.id || t.ownerEmail === u.email;
 }
@@ -147,10 +149,20 @@ export function createApp({
       detail,
     });
   };
+  const planMember = (u, t) => !!t.lifecycle?.plan?.phases.some(ph=>[ph.trainerId,ph.mentorId].includes(u.id));
+  // The assigned practical mentor can open the trainee to follow stage and progress, but cannot change it.
+  const mentorOf = (u, t) => t.mentor?.userId===u.id;
+  const viewOnly = (u, t) => !access(u, t) && !planMember(u, t) && mentorOf(u, t);
+  // Tell the trainer (and HR, who see every notification) once the mentor has confirmed the last practical task.
+  const mentorTasksCompleted = (db, t, u, progress, origin) => {
+    const owner=db.users.find(x=>x.id===t.ownerId)||db.users.find(x=>x.email===t.ownerEmail);
+    const to=[...new Set([owner?.email||t.ownerEmail,u.email].filter(Boolean))].join(', ');
+    (db.lifecycleNotifications??=[]).push({id:id(),key:'mentor-complete:'+t.mentor.id+':'+now(),kind:'mentor-complete',traineeId:t.id,to,cc:'',title:'Mentor tasks completed — '+t.name,body:`Trainee: ${t.name}\nDesignation: ${t.designation}\nPhase: ${t.stage}\nMentor: ${u.name} (${u.email})\n\nAll ${progress.total} practical tasks have been confirmed by the mentor.\n\n${progress.tasks.map(x=>'Completed — '+x.title).join('\n')}\n\nThe trainer can now complete the mentor stage and continue the training.`,portalUrl:traineeWorkUrl(origin,t),status:'Pending',at:now(),readBy:[]});
+  };
   const trainee = (u, p) => {
     const t = store.data.trainees.find((t) => t.id === p.traineeId);
     if (!t) fail("Trainee not found", 404);
-    if (!access(u, t) && !t.lifecycle?.plan?.phases.some(ph=>[ph.trainerId,ph.mentorId].includes(u.id))) fail("This trainee is not assigned to you", 403);
+    if (!access(u, t) && !planMember(u, t) && !mentorOf(u, t)) fail("This trainee is not assigned to you", 403);
     return t;
   };
   store.transaction(db=>{recoverMailJobs(db);for(const t of db.trainees)if(t.status!=='Completed')t.lifecycleRequired??=true;for(const n of db.lifecycleNotifications||[])if(n.status==='Sending'&&!mailJobActive(db,n.id))n.status='Delivery uncertain';for(const message of db.outbox||[])if(message.status==='Sending'&&!mailJobActive(db,message.id)){message.status='Delivery uncertain';message.error='The previous send was interrupted. Check the sent mailbox before retrying.';}});
@@ -213,7 +225,7 @@ export function createApp({
   }
   const bank = () => [...academy.questions, ...store.data.customQuestions];
   function snapshot(u) {
-    const ts = store.data.trainees.filter((t) => access(u, t)||t.lifecycle?.plan?.phases.some(ph=>[ph.trainerId,ph.mentorId].includes(u.id)));
+    const ts = store.data.trainees.filter((t) => access(u, t)||planMember(u, t)||mentorOf(u, t));
     const ids = new Set(ts.map((t) => t.id));
     return {
       user: {...safeUser(u),canManageUsers:canManageUsers(store.data,u)},
@@ -230,6 +242,7 @@ export function createApp({
         .map(safeUser),
       trainees: ts.map((t) => ({
         ...t,
+        viewOnly:viewOnly(u,t),
         journey:journeyStatus(t,store.data.records,store.data),
         materialSharingStates:Object.fromEntries((t.approvedMaterials||[]).map(a=>[a.id,materialSharing(t,a.id)])),
         trainingFlowStatus:flowStatus(t,store.data),flowRecord:flowRecord(t),evaluationPassScore:flowPassScore(t),flowCriteria:{TheoryEvaluation:flowCriteria(t,store.data,"TheoryEvaluation"),PracticalEvaluation:flowCriteria(t,store.data,"PracticalEvaluation")},
@@ -295,6 +308,7 @@ export function createApp({
     }
     if (ACTION_SECTIONS[name] && !canAccess(u, ACTION_SECTIONS[name]))
       fail("You do not have access to this section", 403);
+    if(p?.traineeId&&!MENTOR_VIEW_ACTIONS.has(name)){const t=store.data.trainees.find(t=>t.id===p.traineeId);if(t&&viewOnly(u,t))fail('You are the practical mentor for this trainee, so this page is view-only. Confirm practical tasks in My mentor tasks; other changes are made by the trainer or HR.',403);}
     if(name==='curriculumDownload'){
       const t=trainee(u,p),course=curriculumFor(t.designation,store.data);if(!course)fail('No supplied curriculum for this designation',404);
       return {filename:course.key+'-training-plan.pdf',contentType:'application/pdf',base64:(await letterPdf({subject:'Training plan - '+course.designation,body:curriculumText(course),unicode:true,name:t.name,designation:t.designation})).toString('base64')};
@@ -393,7 +407,36 @@ export function createApp({
       if(!task||typeof p.complete!=='boolean')fail('Choose a current practical task');
       if(task.complete===p.complete)return {ok:true};
       const evidence=task.evidenceRequired&&p.complete?required(p.evidence,'Observed evidence / trainer comment',4000):'';
-      return store.transaction(db=>{t.mentor.tasks??=[];let row=t.mentor.tasks.find(x=>x.topicId===task.id);if(!row){row={topicId:task.id,title:task.title};t.mentor.tasks.push(row);}row.complete=p.complete;row.evidence=evidence;row.completedAt=p.complete?now():null;row.by=u.email;const checklistRow=t.checklist.find(r=>r.id===task.id);if(checklistRow){checklistRow.covered=p.complete;checklistRow.coveredAt=row.completedAt;checklistRow.assessor=u.email;checklistRow.remarks=evidence;checklistRow.at=now();}if(t.flowEnabled&&p.complete)flowConfirmation(db,t,'Practical task completed — '+t.name,task.title+'\nMentor: '+u.email+'\nPhase: '+t.stage,origin);t.version++;audit(db,u,'Mentor practical task updated',t.id,task.title+': '+(p.complete?'Completed':'Pending'));return {ok:true};});
+      return store.transaction(db=>{t.mentor.tasks??=[];let row=t.mentor.tasks.find(x=>x.topicId===task.id);if(!row){row={topicId:task.id,title:task.title};t.mentor.tasks.push(row);}row.complete=p.complete;row.evidence=evidence;row.completedAt=p.complete?now():null;row.by=u.email;const checklistRow=t.checklist.find(r=>r.id===task.id);if(checklistRow){checklistRow.covered=p.complete;checklistRow.coveredAt=row.completedAt;checklistRow.assessor=u.email;checklistRow.remarks=evidence;checklistRow.at=now();}if(t.flowEnabled&&p.complete)flowConfirmation(db,t,'Practical task completed — '+t.name,task.title+'\nMentor: '+u.email+'\nPhase: '+t.stage,origin);const progress=practicalMentorProgress(t,db),allDone=p.complete&&progress.total>0&&progress.complete===progress.total;if(allDone)mentorTasksCompleted(db,t,u,progress,origin);t.version++;audit(db,u,'Mentor practical task updated',t.id,task.title+': '+(p.complete?'Completed':'Pending'));if(allDone)audit(db,u,'Mentor completed all practical tasks',t.id,progress.total+' tasks · '+t.stage);return {ok:true,allComplete:allDone};});
+    }
+    // Hand a trainee's trainer role, or the practical mentor's tasks, to another active user. Progress is kept as it is.
+    if(name==='transferAssignment'){
+      if(communications.locked())fail('Email sending is in progress. Please try again shortly.',409);
+      const t=trainee(u,p),role=['trainer','mentor'].includes(p.role)?p.role:fail('Choose what to transfer');
+      if(p.version!==undefined&&p.version!==t.version)fail('Record changed. Refresh and try again.',409);
+      const person=store.data.users.find(x=>x.id===p.toUserId&&x.active);if(!person)fail('Select an active user to transfer to');
+      const note=text(p.note,2000);
+      if(t.status==='Completed')fail('Training is completed for this trainee, so there is nothing to transfer',409);
+      if(role==='trainer'){
+        if(!access(u,t))fail('Only the current trainer or HR can transfer the trainer role',403);
+        if(t.lifecycle?.plan&&!t.flowEnabled)fail('Request an approved training plan correction before changing trainer',409);
+        if(t.ownerId===person.id||t.ownerEmail===person.email)fail(person.name+' is already the trainer for this trainee');
+      }else{
+        if(!t.mentor?.userId)fail('No practical mentor is assigned yet. Assign a mentor first.',409);
+        if(!access(u,t)&&t.mentor.userId!==u.id)fail('Only the current mentor, the current trainer or HR can transfer the mentor tasks',403);
+        if(t.mentor.userId===person.id)fail(person.name+' is already the practical mentor for this trainee');
+      }
+      return store.transaction(db=>{
+        const from=role==='trainer'?{id:t.ownerId||null,name:t.trainerName||'',email:t.ownerEmail||''}:{id:t.mentor.userId,name:t.mentor.name,email:t.mentor.email},to={id:person.id,name:person.name,email:person.email};
+        (t.transfers??=[]).push({id:id(),role,from,to,phase:t.stage,note,by:u.email,at:now()});
+        let progressLine='';
+        if(role==='trainer'){t.ownerId=person.id;t.ownerEmail=person.email;t.trainerName=person.name;}
+        else{(t.mentorHistory??=[]).push({...t.mentor,transferredTo:person.email,transferredAt:now()});t.mentor={...t.mentor,userId:person.id,name:person.name,email:person.email,transferredFrom:from.email,by:u.email,at:now()};const pr=practicalMentorProgress(t,db);progressLine=`Practical tasks confirmed so far: ${pr.complete} of ${pr.total}\n`;}
+        const label=role==='trainer'?'Trainer':'Practical mentor',recipients=[...new Set([to.email,from.email,u.email,role==='mentor'?t.ownerEmail:''].filter(Boolean))].join(', ');
+        (db.lifecycleNotifications??=[]).push({id:id(),key:'transfer:'+role+':'+t.id+':'+now(),kind:'assignment-transfer',traineeId:t.id,to:recipients,cc:'',title:label+' transferred — '+t.name,body:`Trainee: ${t.name}\nDesignation: ${t.designation}\nPhase: ${t.stage}\n\n${label} changed from ${from.name||from.email||'—'} to ${to.name} (${to.email}).\nTransferred by: ${u.name} (${u.email})\n${progressLine}${note?'\nNote: '+note+'\n':''}\n${role==='trainer'?to.name+' now runs the training steps for this trainee. Work already completed stays as it is.':to.name+' now confirms the practical tasks in My mentor tasks. Tasks already confirmed stay confirmed.'}`,portalUrl:role==='trainer'?traineeWorkUrl(origin,t):String(origin||'').replace(/\/$/,'')+'/?view=mentoring',status:'Pending',at:now(),readBy:[]});
+        t.version++;audit(db,u,label+' transferred',t.id,(from.name||from.email||'—')+' → '+to.name+(note?' · '+note:''));
+        return {ok:true,role,to};
+      });
     }
     if(name==='assignMentor'){
       if(communications.locked())fail('Email sending is in progress. Please try again shortly.',409);
@@ -1211,7 +1254,7 @@ export function createApp({
           const result=await action(u,p.action,p.payload||{});
           if(userLinks.length)await sendUserLinks();
           if(p.action==='lifecycleSettings'){for(const t of store.data.trainees.filter(t=>t.lifecycle?.plan&&t.status!=='Completed').slice(0,5))await deliverLifecycleMail({store,mailer,traineeId:t.id});}
-          if(p.payload?.traineeId&&['saveTransitionAssessment','emailTransitionAssessment','completeAssetAllotment','sendCompletionCertificate','resendAssetReceipt','sendFeedbackToManagement','finalFeedback','module','certificate','sendLearningEmail','flowChecklist','flowEvaluation','flowComplete','flowResendAcknowledgement','mentorTask','completeMaterial','activateHandover','lifecyclePlan','lifecycleEvaluation','lifecycleResult','lifecycleRequestAck','lifecycleEscalate','lifecycleApproveChange','lifecycleRequestChange','lifecycleFinalMentor','lifecycleAssets','lifecycleSignoff','lifecycleFeedback','materialShareStatus','requestUnlock'].includes(p.action))await deliverLifecycleMail({store,mailer,traineeId:p.payload.traineeId});
+          if(p.payload?.traineeId&&['saveTransitionAssessment','emailTransitionAssessment','completeAssetAllotment','sendCompletionCertificate','resendAssetReceipt','sendFeedbackToManagement','finalFeedback','module','certificate','sendLearningEmail','flowChecklist','flowEvaluation','flowComplete','flowResendAcknowledgement','mentorTask','transferAssignment','completeMaterial','activateHandover','lifecyclePlan','lifecycleEvaluation','lifecycleResult','lifecycleRequestAck','lifecycleEscalate','lifecycleApproveChange','lifecycleRequestChange','lifecycleFinalMentor','lifecycleAssets','lifecycleSignoff','lifecycleFeedback','materialShareStatus','requestUnlock'].includes(p.action))await deliverLifecycleMail({store,mailer,traineeId:p.payload.traineeId});
           return send(200,p.includeState?{...result,state:snapshot(u)}:result);
         }
         fail("Route not found", 404);

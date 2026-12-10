@@ -290,7 +290,7 @@
 
     { id: 'hr', name: 'HR / Admin', for: HR, who: 'A user added with HR/admin access. Sees every trainee and gives the approvals.',
       access: ['All Workspace pages, for every trainee.', 'The Management pages: Users & trainers (view), HR head connect, Management connect, Tickets and Training templates.', 'Only the pages the System Admin has left switched on for your account.'],
-      can: ['Add, edit and delete trainees.', 'Do everything a trainer can do, for any trainee.', 'Approve welcome letters and the final onboarding email.', 'Issue the certificate at the end of a department.', 'Approve or reject correction requests.', 'Send final feedback to management.', 'Record assets.', 'Give HR head connect and Management connect reviews.', 'Raise and work on tickets, edit training templates, add resources and send a test email.'],
+      can: ['Add, edit and delete trainees.', 'Do everything a trainer can do, for any trainee.', 'Move any trainee to a different trainer or practical mentor with [[Transfer trainer / mentor]].', 'Approve welcome letters and the final onboarding email.', 'Issue the certificate at the end of a department.', 'Approve or reject correction requests.', 'Send final feedback to management.', 'Record assets.', 'Give HR head connect and Management connect reviews.', 'Raise and work on tickets, edit training templates, add resources and send a test email.'],
       limits: ['Cannot add users, change access or send password links. That is the System Admin.', 'Cannot mark practical tasks complete unless you are the assigned mentor.', 'Sees only tickets you raised or were assigned.'],
       workflows: [
         { title: 'Add a trainee', steps: ['Click [[+ Add new trainee]] on the Dashboard.', 'Fill the form [[Add a trainee]], including the email and the assigned trainer.', 'Click [[Add trainee]].'] },
@@ -302,7 +302,7 @@
 
     { id: 'trainer', name: 'Trainer', for: ['sysadmin', 'hr', 'trainer'], who: 'A user added with trainer access. Runs the training of the trainees assigned to them.',
       access: ['The Workspace pages the System Admin has left switched on.', 'Only the trainees currently assigned to you. Reports, the activity log and email delivery are limited to them.'],
-      can: ['Take a trainee through the ten steps of a department.', 'Prepare a welcome letter draft and send it after HR approves.', 'Share modules and resources and confirm the sharing.', 'Score the theory and practical tests, and retest.', 'Assign the practical mentor.', 'Share an issued certificate and hand the trainee over.', 'Upload a module.', 'Request a correction of a locked step.', 'Submit the trainer review.'],
+      can: ['Take a trainee through the ten steps of a department.', 'Hand a trainee, or the practical mentor’s tasks, to another trainer with [[Transfer trainer / mentor]]; completed work is kept and everyone involved is emailed.', 'Prepare a welcome letter draft and send it after HR approves.', 'Share modules and resources and confirm the sharing.', 'Score the theory and practical tests, and retest.', 'Assign the practical mentor.', 'Share an issued certificate and hand the trainee over.', 'Upload a module.', 'Request a correction of a locked step.', 'Submit the trainer review.'],
       limits: ['Cannot add, edit or delete trainees.', 'Cannot approve a welcome letter or the final onboarding email.', 'Cannot issue the certificate, so cannot hand over until HR has issued it.', 'Cannot approve correction requests.', 'Cannot record assets.', 'Cannot open the Management pages.'],
       workflows: [
         { title: 'Teach and record the theory', steps: ['Open the trainee and the Educate step.', 'Tick the topics and click [[Save checklist & notify trainee]].', 'Click [[Complete stage & notify trainee]].'] },
@@ -314,11 +314,11 @@
       ] },
 
     { id: 'mentor', name: 'Practical mentor', who: 'Any portal user chosen to guide a trainee’s practical tasks in one department. It is an assignment, not a separate login.',
-      access: ['The page [[My mentor tasks]], which lists the trainees you currently mentor.', 'Your own account’s other pages stay as they are.'],
-      can: ['See the practical tasks and the guidance plan for each trainee you mentor.', 'Mark each task complete after you have seen the trainee do it.', 'Record what you observed for tasks from the designation’s training plan.'],
-      limits: ['Cannot mark tasks until the trainee has reached the practical part.', 'Cannot un-tick a confirmed task from the mentor page.', 'Being a mentor does not give access to the trainee’s full record.'],
+      access: ['The page [[My mentor tasks]], which lists the trainees you currently mentor.', 'The trainee you currently mentor also appears on your [[Trainees]] page, as view-only.', 'Your own account’s other pages stay as they are.'],
+      can: ['See the practical tasks and the guidance plan for each trainee you mentor.', 'Pass your mentor tasks to someone else with [[Transfer to another mentor]]; tasks already confirmed stay confirmed.', 'Mark each task complete after you have seen the trainee do it.', 'Record what you observed for tasks from the designation’s training plan.'],
+      limits: ['Cannot mark tasks until the trainee has reached the practical part.', 'Cannot un-tick a confirmed task from the mentor page.', 'You can open the trainee you mentor from [[Trainees]] to follow their stage and progress, but the page is view-only: changes are made by the trainer or HR.'],
       workflows: [
-        { title: 'Confirm a practical task', steps: ['Open [[My mentor tasks]].', 'Click [[Mark complete]] next to the task.', 'If asked, write the evidence and click [[Save sign-off]].'], outcome: 'The trainee is emailed. When all required tasks are confirmed, the trainer can complete the Mentor step.' },
+        { title: 'Confirm a practical task', steps: ['Open [[My mentor tasks]].', 'Click [[Mark complete]] next to the task.', 'If asked, write the evidence and click [[Save sign-off]].'], outcome: 'The trainee is emailed. When the last task is confirmed, the trainer and HR get a “Mentor tasks completed” notification and email, and the trainer can complete the Mentor step.' },
       ] },
 
     { id: 'trainee', name: 'Trainee', who: 'The person being trained. A trainee has no login; share this page with them or read it out. Use Print to give them a copy.',

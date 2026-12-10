@@ -17,7 +17,7 @@ test('assigned mentor alone completes phase practical tasks; certificates share 
  assert.equal((await act('prepareCertificateShare',{...p,recipient:'trainee',channel:'email'})).status,400);
  assert.equal((await act('assignMentor',{...p,mentorId:mentor.id,focus:'Observe and guide all practical tasks.'})).status,200);
  assert.match(sent[0].body,/My mentor tasks/);assert.match(sent[0].html,/Open my practical tasks/);assert.match(sent[0].html,/view=mentoring/);
- let ms=(await act('state',{},mc)).data;assert.equal(ms.trainees.length,0);assert.equal(ms.mentorAssignments.length,1);
+ let ms=(await act('state',{},mc)).data;assert.equal(ms.trainees.length,1);assert.equal(ms.trainees[0].viewOnly,true,'the mentor sees the trainee, view-only');assert.equal(ms.mentorAssignments.length,1);
  const tasks=ms.mentorAssignments[0].progress.tasks;assert.ok(tasks.length>0);
  assert.equal((await act('mentorTask',{...p,taskId:tasks[0].id,complete:true})).status,403);
  assert.equal((await act('mentorTask',{...p,taskId:'invalid',complete:true},mc)).status,400);

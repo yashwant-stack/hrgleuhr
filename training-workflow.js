@@ -214,7 +214,7 @@ export function summary(t) {
     const rows = cl.filter((r) =>
       r.curriculumId ? r.phase===p.stage : p.dash
         ? p.dash.some((pattern) =>
-            r.module.startsWith(pattern.replace(/\*$/, "")),
+            String(r.module || "").startsWith(pattern.replace(/\*$/, "")),
           )
         : p.modules.includes(r.module),
     );
